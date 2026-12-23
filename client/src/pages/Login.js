@@ -1,62 +1,150 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+
 export default function Login() {
   const navigate = useNavigate();
+
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    setError("");
+
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+
+    if (!normalizedEmail || !password) {
+      setError("יש למלא את כל השדות");
+      return;
+    }
+
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      setError("כתובת אימייל אינה תקינה");
+      return;
+    }
+
+
+    if (password.length < 8) {
+      setError("הסיסמה חייבת להכיל לפחות 8 תווים");
+      return;
+    }
+
+
+    setLoading(true);
+
 
     try {
-      const response = await fetch("http://localhost:8000/api/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password })
-      });
+      const response = await fetch(
+        "http://localhost:8000/api/login",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            email: normalizedEmail,
+            password
+          })
+        }
+      );
+
 
       const data = await response.json();
 
+
       if (!response.ok) {
-        throw new Error(data.detail || "פרטי התחברות שגויים");
+        setError(
+          typeof data.detail === "string"
+            ? data.detail
+            : "ההתחברות נכשלה"
+        );
+        return;
       }
 
-      sessionStorage.setItem("user", JSON.stringify(data));
-      navigate("/home");
+
+      sessionStorage.removeItem("preferences");
+
+
+      sessionStorage.setItem(
+        "user",
+        JSON.stringify({
+          ...data,
+          email: normalizedEmail
+        })
+      );
+
+
+      navigate("/home", { replace: true });
+
+
     } catch (err) {
-      setError(err.message || "שגיאה בהתחברות");
+      setError("לא ניתן להתחבר לשרת. נסו שוב.");
+    } finally {
+      setLoading(false);
     }
   };
 
+
   return (
     <div style={styles.page}>
-      <form style={styles.card} onSubmit={handleLogin}>
+      <form
+        style={styles.card}
+        onSubmit={handleLogin}
+        noValidate
+      >
         <h1>ברוכים הבאים</h1>
         <p>התחברות למערכת TourGuiding</p>
 
+
+        <label htmlFor="email">כתובת אימייל</label>
         <input
+          id="email"
           style={styles.input}
           type="email"
           placeholder="כתובת אימייל"
+          autoComplete="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           required
         />
 
+
+        <label htmlFor="password">סיסמה</label>
         <input
+          id="password"
           style={styles.input}
           type="password"
           placeholder="סיסמה"
+          autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
         />
 
-        {error && <p style={{ color: "red" }}>{error}</p>}
 
-        <button style={styles.button}>התחברות</button>
+        {error && (
+          <p style={styles.error} role="alert">
+            {error}
+          </p>
+        )}
+
+
+        <button
+          style={styles.button}
+          type="submit"
+          disabled={loading}
+        >
+          {loading ? "מתחבר..." : "התחברות"}
+        </button>
+
 
         <p>
           עדיין אין חשבון?
@@ -66,6 +154,7 @@ export default function Login() {
     </div>
   );
 }
+
 
 const styles = {
   page: {
@@ -101,5 +190,9 @@ const styles = {
     border: "none",
     borderRadius: "7px",
     cursor: "pointer"
+  },
+  error: {
+    color: "#dc2626",
+    fontSize: "14px"
   }
 };

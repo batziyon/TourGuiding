@@ -1,4 +1,6 @@
-
+import secrets
+import time
+from theading import Lock 
 import os
 import re
 import bcrypt
@@ -113,21 +115,38 @@ def register(credentials: RegisterCredentials):
 
 
 # --- כניסת משתמש ---
+sessions = {}
+sessions_lock = Lock()
+SESSION_DURATION = 60 * 60 * 8
+
+
+
+
 @app.post("/api/login")
 def login(credentials: UserCredentials):
+
 
     email = credentials.email.strip().lower()
     password = credentials.password
 
+
     validate_email(email)
 
-    # חיפוש המשתמש
+
+    if not password or len(password.encode("utf-8")) > 72:
+        raise HTTPException(
+            status_code=401,
+            detail="מייל או סיסמה שגויים"
+        )
+
+
     result = (
         supabase.table("users")
-        .select("*")
+        .select("id, full_name, email, password_hash")
         .eq("email", email)
         .execute()
     )
+
 
     if not result.data:
         raise HTTPException(
@@ -135,13 +154,18 @@ def login(credentials: UserCredentials):
             detail="מייל או סיסמה שגויים"
         )
 
+
     user = result.data[0]
 
-    # בדיקת סיסמה
-    password_matches = bcrypt.checkpw(
-        password.encode("utf-8"),
-        user["password_hash"].encode("utf-8")
-    )
+
+    try:
+        password_matches = bcrypt.checkpw(
+            password.encode("utf-8"),
+            user["password_hash"].encode("utf-8")
+        )
+    except (ValueError, TypeError):
+        password_matches = False
+
 
     if not password_matches:
         raise HTTPException(
@@ -149,9 +173,34 @@ def login(credentials: UserCredentials):
             detail="מייל או סיסמה שגויים"
         )
 
+
+    token = secrets.token_urlsafe(32)
+    now = time.monotonic()
+
+
+    with sessions_lock:
+        expired = [
+            key for key, session in sessions.items()
+            if session["expires_at"] <= now
+        ]
+
+
+        for key in expired:
+            sessions.pop(key, None)
+
+
+        sessions[token] = {
+            "user_id": user["id"],
+            "expires_at": now + SESSION_DURATION
+        }
+
+
     return {
-        "message": f"ברוך הבא, {user.get('full_name', email)}!",
-        "user_id": user["id"]
+        "message": "ההתחברות הצליחה",
+        "user_id": user["id"],
+        "fullName": user["full_name"],
+        "email": user["email"],
+        "token": token
     }
 
 
