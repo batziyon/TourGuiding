@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { api, saveSession } from "../auth";
 
 
 export default function Login() {
@@ -11,6 +12,21 @@ export default function Login() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+
+  const [demoEnabled, setDemoEnabled] = useState(false);
+  useEffect(() => {
+    api("/demo/status", { authenticated: false }).then(data => setDemoEnabled(data.enabled)).catch(() => {});
+  }, []);
+
+  const handleDemo = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      saveSession(await api("/demo/login", { method: "POST", authenticated: false }));
+      navigate("/home", { replace: true });
+    } catch (err) { setError(err.message); }
+    finally { setLoading(false); }
+  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -42,51 +58,16 @@ export default function Login() {
 
 
     try {
-      const response = await fetch(
-        "http://localhost:8000/api/login",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            email: normalizedEmail,
-            password
-          })
-        }
-      );
-
-
-      const data = await response.json();
-
-
-      if (!response.ok) {
-        setError(
-          typeof data.detail === "string"
-            ? data.detail
-            : "ההתחברות נכשלה"
-        );
-        return;
-      }
-
-
-      sessionStorage.removeItem("preferences");
-
-
-      sessionStorage.setItem(
-        "user",
-        JSON.stringify({
-          ...data,
-          email: normalizedEmail
-        })
-      );
-
-
+      const data = await api("/login", {
+        method: "POST", authenticated: false,
+        body: JSON.stringify({ email: normalizedEmail, password })
+      });
+      saveSession(data);
       navigate("/home", { replace: true });
 
 
     } catch (err) {
-      setError("לא ניתן להתחבר לשרת. נסו שוב.");
+      setError(err.message === "Failed to fetch" ? "לא ניתן להתחבר לשרת. נסו שוב." : err.message);
     } finally {
       setLoading(false);
     }
@@ -146,6 +127,7 @@ export default function Login() {
         </button>
 
 
+        {demoEnabled && <button type="button" style={{...styles.button, marginTop: 10}} onClick={handleDemo} disabled={loading}>כניסת הדגמה</button>}
         <p>
           עדיין אין חשבון?
           <Link to="/register"> הרשמה</Link>

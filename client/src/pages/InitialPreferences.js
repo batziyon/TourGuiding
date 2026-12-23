@@ -1,10 +1,13 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { api } from "../auth";
 
 export default function InitialPreferences() {
   const navigate = useNavigate();
 
   const [preferences, setPreferences] = useState({
+    tripType: "עצמאי",
+    difficulty: "בינוני",
     pace: "בינוני",
     interests: [],
     transport: "רכב",
@@ -37,13 +40,22 @@ export default function InitialPreferences() {
     }));
   };
 
-  const handleContinue = () => {
-    sessionStorage.setItem(
-      "preferences",
-      JSON.stringify(preferences)
-    );
-    navigate("/home");
+  const [ready, setReady] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api("/preferences").then(data => {setPreferences(data); setReady(true);})
+      .catch(err => setError(err.message));
+  }, []);
+  const handleContinue = async () => {
+    setSaving(true); setError("");
+    try {
+      await api("/preferences", { method:"PUT", body:JSON.stringify(preferences) });
+      navigate("/home");
+    } catch(err) { setError(err.message); }
+    finally { setSaving(false); }
   };
+  if (!ready) return <p role="status">{error || "טוען העדפות..."}</p>;
 
   return (
     <div style={styles.page}>
@@ -51,6 +63,14 @@ export default function InitialPreferences() {
         <h1>העדפות הטיול שלכם</h1>
         <p>נרצה להתאים לכם טיולים לפי ההעדפות האישיות שלכם</p>
 
+        <label>סוג הטיול</label>
+        <select style={styles.input} value={preferences.tripType} onChange={e => updateField("tripType", e.target.value)}>
+          {["עצמאי","זוגי","משפחתי","קבוצתי"].map(v => <option key={v}>{v}</option>)}
+        </select>
+        <label>רמת קושי</label>
+        <select style={styles.input} value={preferences.difficulty} onChange={e => updateField("difficulty", e.target.value)}>
+          {["קל","בינוני","קשה"].map(v => <option key={v}>{v}</option>)}
+        </select>
         <label>קצב הטיול</label>
         <select
           style={styles.input}
@@ -110,7 +130,8 @@ export default function InitialPreferences() {
           <option>מסלולים קלים</option>
         </select>
 
-        <button style={styles.button} onClick={handleContinue}>
+        {error && <p role="alert">{error}</p>}
+        <button style={styles.button} disabled={saving} onClick={handleContinue}>
           שמירת העדפות והמשך
         </button>
       </div>

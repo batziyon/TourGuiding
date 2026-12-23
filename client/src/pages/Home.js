@@ -1,15 +1,31 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { api, clearSession, beginTrip } from "../auth";
 import { Link, useNavigate } from "react-router-dom";
 
 export default function Home() {
   const navigate = useNavigate();
 
-  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
-
-  const logout = () => {
-    sessionStorage.clear();
-    navigate("/login");
+  const [user, setUser] = useState(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api("/me").then(setUser).catch(err => setError(err.message)); }, []);
+  const logout = async () => {
+    setBusy(true); setError("");
+    try {
+      await api("/logout", { method: "POST" });
+      clearSession();
+      navigate("/login", { replace: true });
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
   };
+  const startTrip = async () => {
+    setBusy(true); setError(""); setMessage("");
+    try { await beginTrip(); setMessage("טיוטת טיול חדשה הוכנה עם ההעדפות מהפרופיל. מסך תכנון המסלול עדיין בפיתוח."); }
+    catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+  if (!user) return <p role="status">{error || "טוען..."}</p>;
 
   return (
     <div style={styles.page}>
@@ -18,7 +34,7 @@ export default function Home() {
         <nav>
           <Link to="/profile">הפרופיל שלי</Link>
           {" | "}
-          <button onClick={logout} style={styles.logout}>
+          <button onClick={logout} disabled={busy} style={styles.logout}>
             התנתקות
           </button>
         </nav>
@@ -27,12 +43,14 @@ export default function Home() {
       <main style={styles.content}>
         <h1>שלום {user.fullName || user.email || "אורח"}!</h1>
         <p>ברוכים הבאים ל-TourGuiding</p>
+        {error && <p role="alert">{error}</p>}
+        {message && <p role="status">{message}</p>}
 
         <div style={styles.grid}>
           <div style={styles.tile}>
             <h3>תכנון טיול חדש</h3>
             <p>צרו מסלול טיול מותאם אישית</p>
-            <button style={styles.button}>לתכנון טיול</button>
+            <button style={styles.button} disabled={busy} onClick={startTrip}>לתכנון טיול</button>
           </div>
 
           <div style={styles.tile}>
