@@ -8,16 +8,20 @@ export default function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const handleRegister = (e) => {
     e.preventDefault();
 
-    if (!fullName.trim() || !email.trim() || !password) {
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim();
+
+    if (!cleanName || !cleanEmail || !password) {
       setError("יש למלא את כל השדות");
       return;
     }
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       setError("כתובת אימייל לא תקינה");
       return;
     }
@@ -27,10 +31,16 @@ export default function Register() {
       return;
     }
 
-    sessionStorage.setItem("user", JSON.stringify({
-      fullName,
-      email
-    }));
+    setSubmitting(true);
+    setError("");
+
+    sessionStorage.setItem(
+      "user",
+      JSON.stringify({
+        fullName: cleanName,
+        email: cleanEmail
+      })
+    );
 
     navigate("/preferences");
   };
@@ -45,7 +55,11 @@ export default function Register() {
           style={styles.input}
           placeholder="שם מלא"
           value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
+          disabled={submitting}
+          onChange={(e) => {
+            setError("");
+            setFullName(e.target.value);
+          }}
         />
 
         <input
@@ -53,7 +67,11 @@ export default function Register() {
           type="email"
           placeholder="כתובת אימייל"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          disabled={submitting}
+          onChange={(e) => {
+            setError("");
+            setEmail(e.target.value);
+          }}
         />
 
         <input
@@ -61,12 +79,18 @@ export default function Register() {
           type="password"
           placeholder="סיסמה (לפחות 8 תווים)"
           value={password}
-          onChange={(e) => setPassword(e.target.value)}
+          disabled={submitting}
+          onChange={(e) => {
+            setError("");
+            setPassword(e.target.value);
+          }}
         />
 
         {error && <p style={{ color: "red" }}>{error}</p>}
 
-        <button style={styles.button}>הרשמה</button>
+        <button style={styles.button} disabled={submitting}>
+          {submitting ? "מעביר..." : "הרשמה"}
+        </button>
 
         <p>
           כבר רשומים?

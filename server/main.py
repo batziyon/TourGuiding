@@ -164,3 +164,7 @@ def health_check():
 @app.get("/api/hello/{name}")
 def hello(name: str):
     return {"message": "hello", "name": name}
+
+from preferences import router as preferences_router
+app.include_router(preferences_router)
+
