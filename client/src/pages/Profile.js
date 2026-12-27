@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 
 export default function Profile() {
@@ -8,6 +8,34 @@ export default function Profile() {
     JSON.parse(sessionStorage.getItem("preferences") || "{}")
   );
 
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!user.token) {
+      return;
+    }
+
+    fetch("http://localhost:8000/api/preferences", {
+      headers: { Authorization: "Bearer " + user.token }
+    })
+      .then((response) => response.json())
+      .then((data) => {
+        if (data && data.preferences) {
+          const loaded = data.preferences;
+          setPreferences({
+            pace: loaded.pace || "בינוני",
+            interests: Array.isArray(loaded.interests) ? loaded.interests : [],
+            transport: loaded.transport || "רכב",
+            budget: loaded.budget || "בינוני",
+            accessibility: loaded.accessibility || "ללא דרישות מיוחדות"
+          });
+        }
+      })
+      .catch(() => {
+        setError("טעינת ההעדפות נכשלה");
+      });
+  }, []);
+
   const updatePreference = (field, value) => {
     setPreferences((prev) => ({
       ...prev,
@@ -15,12 +43,35 @@ export default function Profile() {
     }));
   };
 
-  const saveChanges = () => {
-    sessionStorage.setItem(
-      "preferences",
-      JSON.stringify(preferences)
-    );
-    alert("ההעדפות נשמרו בהצלחה");
+  const saveChanges = async () => {
+    setError("");
+
+    if (!user.token) {
+      setError("נדרשת התחברות מחדש");
+      return;
+    }
+
+    try {
+      const response = await fetch("http://localhost:8000/api/preferences", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + user.token
+        },
+        body: JSON.stringify(preferences)
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "שמירת ההעדפות נכשלה");
+      }
+
+      sessionStorage.setItem("preferences", JSON.stringify(preferences));
+      alert("ההעדפות נשמרו בהצלחה");
+    } catch (err) {
+      setError(err.message || "שגיאה בשמירת ההעדפות");
+    }
   };
 
   return (
@@ -58,6 +109,8 @@ export default function Profile() {
         <button style={styles.button} onClick={saveChanges}>
           שמירת שינויים
         </button>
+
+        {error && <p style={{ color: "red" }}>{error}</p>}
 
         <p><Link to="/home">חזרה למסך הבית</Link></p>
       </div>

@@ -9,10 +9,25 @@ export default function Register() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
 
-  const handleRegister = (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
+    setError("");
 
-    if (!fullName.trim() || !email.trim() || !password) {
+    const trimmedName = fullName.trim();
+
+    if (!trimmedName) {
+      setError("יש להזין שם מלא");
+      return;
+    }
+
+    const nameWords = trimmedName.split(/\s+/);
+
+    if (nameWords.length < 2) {
+      setError("השם המלא חייב להכיל לפחות שתי מילים (שם פרטי ושם משפחה)");
+      return;
+    }
+
+    if (!email.trim() || !password) {
       setError("יש למלא את כל השדות");
       return;
     }
@@ -27,12 +42,34 @@ export default function Register() {
       return;
     }
 
-    sessionStorage.setItem("user", JSON.stringify({
-      fullName,
-      email
-    }));
+    try {
+      const response = await fetch("http://localhost:8000/api/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          full_name: nameWords.join(" "),
+          email: email.trim().toLowerCase(),
+          password: password
+        })
+      });
 
-    navigate("/preferences");
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "ההרשמה נכשלה, נסו שוב");
+      }
+
+      sessionStorage.setItem("user", JSON.stringify({
+        fullName: nameWords.join(" "),
+        email: email.trim().toLowerCase(),
+        userId: data.user_id,
+        token: data.token
+      }));
+
+      navigate("/preferences");
+    } catch (err) {
+      setError(err.message || "שגיאה בהרשמה");
+    }
   };
 
   return (
@@ -43,7 +80,7 @@ export default function Register() {
 
         <input
           style={styles.input}
-          placeholder="שם מלא"
+          placeholder="שם מלא (שם פרטי ושם משפחה)"
           value={fullName}
           onChange={(e) => setFullName(e.target.value)}
         />

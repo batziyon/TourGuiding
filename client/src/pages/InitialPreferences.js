@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 
 export default function InitialPreferences() {
@@ -11,6 +11,35 @@ export default function InitialPreferences() {
     budget: "בינוני",
     accessibility: "ללא דרישות מיוחדות"
   });
+
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    const user = JSON.parse(sessionStorage.getItem("user") || "{}");
+
+    if (!user.token) {
+      return;
+    }
+
+    fetch("http://localhost:8000/api/preferences", {
+      headers: { Authorization: "Bearer " + user.token }
+    })
+      .then((response) => response.json())
+      .then((data) => {
+        if (data && data.preferences) {
+          const loaded = data.preferences;
+          setPreferences({
+            pace: loaded.pace || "בינוני",
+            interests: Array.isArray(loaded.interests) ? loaded.interests : [],
+            transport: loaded.transport || "רכב",
+            budget: loaded.budget || "בינוני",
+            accessibility: loaded.accessibility || "ללא דרישות מיוחדות"
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const interestsList = [
     "טבע ונופים",
@@ -37,12 +66,40 @@ export default function InitialPreferences() {
     }));
   };
 
-  const handleContinue = () => {
-    sessionStorage.setItem(
-      "preferences",
-      JSON.stringify(preferences)
-    );
-    navigate("/home");
+  const handleContinue = async () => {
+    setError("");
+    setSuccess("");
+
+    const user = JSON.parse(sessionStorage.getItem("user") || "{}");
+
+    if (!user.token) {
+      setError("נדרשת התחברות מחדש");
+      return;
+    }
+
+    try {
+      const response = await fetch("http://localhost:8000/api/preferences", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + user.token
+        },
+        body: JSON.stringify(preferences)
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "שמירת ההעדפות נכשלה");
+      }
+
+      sessionStorage.setItem("preferences", JSON.stringify(preferences));
+
+      setSuccess("ההעדפות נשמרו בהצלחה");
+      navigate("/home");
+    } catch (err) {
+      setError(err.message || "שגיאה בשמירת ההעדפות");
+    }
   };
 
   return (
@@ -109,6 +166,9 @@ export default function InitialPreferences() {
           <option>נגישות לכיסאות גלגלים</option>
           <option>מסלולים קלים</option>
         </select>
+
+        {error && <p style={{ color: "red" }}>{error}</p>}
+        {success && <p style={{ color: "green" }}>{success}</p>}
 
         <button style={styles.button} onClick={handleContinue}>
           שמירת העדפות והמשך

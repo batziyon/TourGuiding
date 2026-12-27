@@ -23,8 +23,31 @@ export default function Login() {
         throw new Error(data.detail || "פרטי התחברות שגויים");
       }
 
-      sessionStorage.setItem("user", JSON.stringify(data));
-      navigate("/home");
+      sessionStorage.setItem("user", JSON.stringify({
+        userId: data.user_id,
+        fullName: data.full_name || "",
+        email: data.email || "",
+        token: data.token
+      }));
+
+      try {
+        const prefsResponse = await fetch(
+          "http://localhost:8000/api/preferences",
+          {
+            headers: { Authorization: "Bearer " + data.token }
+          }
+        );
+
+        const prefsData = await prefsResponse.json();
+
+        if (prefsResponse.ok && prefsData.preferences) {
+          navigate("/home");
+        } else {
+          navigate("/preferences");
+        }
+      } catch (prefsErr) {
+        navigate("/preferences");
+      }
     } catch (err) {
       setError(err.message || "שגיאה בהתחברות");
     }

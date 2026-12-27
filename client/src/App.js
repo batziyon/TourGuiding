@@ -7,15 +7,46 @@ import InitialPreferences from "./pages/InitialPreferences";
 import Home from "./pages/Home";
 import Profile from "./pages/Profile";
 
+function Protected({ children }) {
+  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
+
+  if (!user || !user.token) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return children;
+}
+
 function App() {
   return (
     <Routes>
       <Route path="/" element={<Navigate to="/login" />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
-      <Route path="/preferences" element={<InitialPreferences />} />
-      <Route path="/home" element={<Home />} />
-      <Route path="/profile" element={<Profile />} />
+      <Route
+        path="/preferences"
+        element={
+          <Protected>
+            <InitialPreferences />
+          </Protected>
+        }
+      />
+      <Route
+        path="/home"
+        element={
+          <Protected>
+            <Home />
+          </Protected>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <Protected>
+            <Profile />
+          </Protected>
+        }
+      />
     </Routes>
   );
 }
