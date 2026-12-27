@@ -21,7 +21,7 @@ export default function InitialPreferences() {
     "תרבות",
     "אוכל",
     "אטרקציות",
-    "קניות"
+    "קניות", "ארכיאולוגיה", "נקודות תצפית", "משפחות וילדים", "חיי לילה וברים"
   ];
 
   const toggleInterest = (interest) => {
@@ -48,6 +48,9 @@ export default function InitialPreferences() {
       .catch(err => setError(err.message));
   }, []);
   const handleContinue = async () => {
+    if (preferences.interests.length < 1 || preferences.interests.length > 5) {
+      setError("יש לבחור בין תחום עניין אחד לחמישה"); return;
+    }
     setSaving(true); setError("");
     try {
       await api("/preferences", { method:"PUT", body:JSON.stringify(preferences) });

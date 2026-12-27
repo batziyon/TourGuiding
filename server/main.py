@@ -1,6 +1,6 @@
 import secrets
 import time
-from threading import Lock 
+from threading import Lock
 import os
 import re
 import bcrypt
@@ -143,7 +143,7 @@ def login(credentials: UserCredentials):
 
     result = (
         supabase.table("users")
-        .select("id, full_name, email, password_hash")
+        .select("id, full_name, email, password_hash, created_at")
         .eq("email", email)
         .execute()
     )
@@ -179,12 +179,13 @@ def login(credentials: UserCredentials):
 
 
 class Preferences(BaseModel):
-    interests: list[Literal["טבע ונופים", "היסטוריה", "תרבות", "אוכל", "אטרקציות", "קניות"]] = Field(default_factory=list, max_length=6)
+    interests: list[Literal["טבע ונופים", "היסטוריה", "תרבות", "אוכל", "אטרקציות", "קניות", "ארכיאולוגיה", "נקודות תצפית", "משפחות וילדים", "חיי לילה וברים"]] = Field(default_factory=list, max_length=5)
     tripType: Literal["עצמאי", "זוגי", "משפחתי", "קבוצתי"] = "עצמאי"
     difficulty: Literal["קל", "בינוני", "קשה"] = "בינוני"
     transport: Literal["רכב", "תחבורה ציבורית", "הליכה", "אופניים"] = "רכב"
     pace: Literal["רגוע", "בינוני", "אינטנסיבי"] = "בינוני"
     budget: Literal["נמוך", "בינוני", "גבוה"] = "בינוני"
+    notes: str = Field(default="", max_length=1000)
     accessibility: Literal["ללא דרישות מיוחדות", "נגישות לכיסאות גלגלים", "מסלולים קלים"] = "ללא דרישות מיוחדות"
 
 
@@ -196,13 +197,13 @@ def create_session(user, demo=False):
             if sessions[key]["expires_at"] <= now:
                 sessions.pop(key, None)
         sessions[token] = {
-            "user_id": user["id"], "fullName": user["full_name"],
-            "email": user["email"], "demo": demo,
+            "user_id": user["id"], "fullName": (user.get("full_name") or user["email"]),
+            "email": user["email"], "demo": demo, "createdAt": user.get("created_at"),
             "expires_at": now + SESSION_DURATION,
             "preferences": Preferences().model_dump() if demo else None,
         }
-    return {"user_id": user["id"], "fullName": user["full_name"],
-            "email": user["email"], "token": token, "demo": demo}
+    return {"user_id": user["id"], "fullName": (user.get("full_name") or user["email"]),
+            "email": user["email"], "token": token, "demo": demo, "createdAt": user.get("created_at")}
 
 
 def authenticated(authorization: str = Header(default="")):
@@ -220,7 +221,7 @@ def authenticated(authorization: str = Header(default="")):
 @app.get("/api/me")
 def me(auth=Depends(authenticated)):
     _, session = auth
-    return {key: session[key] for key in ("user_id", "fullName", "email", "demo")}
+    return {key: session[key] for key in ("user_id", "fullName", "email", "demo", "createdAt")}
 
 
 @app.post("/api/logout")
@@ -241,27 +242,34 @@ def demo_status():
 
 
 @app.post("/api/demo/login")
-def demo_login():
+def demo_login(profile: Literal["solo", "family"] = "solo"):
     if not demo_enabled():
         raise HTTPException(404, "חשבון הדגמה אינו זמין")
     # Each visitor gets an isolated, temporary demo; no real user data.
-    return create_session({"id": "demo-" + secrets.token_hex(16),
-                           "full_name": "משתמש הדגמה", "email": ""}, demo=True)
+    name = "משפחה עם ילדים" if profile == "family" else "מטייל עצמאי"
+    result = create_session({"id": "demo-" + secrets.token_hex(16),
+                             "full_name": name, "email": ""}, demo=True)
+    if profile == "family":
+        with sessions_lock:
+            sessions[result["token"]]["preferences"] = Preferences(
+                tripType="משפחתי", interests=["משפחות וילדים", "טבע ונופים"], difficulty="קל").model_dump()
+    return result
 
 
-@app.get("/api/preferences", response_model=Preferences)
-def get_preferences(auth=Depends(authenticated)):
-    _, session = auth
+def load_preferences(session):
     if session["demo"]:
-        return session["preferences"]
-    result = supabase.table("users").select("preferences").eq("id", session["user_id"]).execute()
+        return Preferences.model_validate(session["preferences"])
+    result = (supabase.table("user_preferences")
+              .select("interests,trip_type,difficulty,transport,pace,budget,accessibility,notes")
+              .eq("user_id", session["user_id"]).execute())
     if not result.data:
-        raise HTTPException(404, "משתמש לא נמצא")
-    return Preferences.model_validate(result.data[0].get("preferences") or {})
+        return Preferences()
+    data = dict(result.data[0])
+    data["tripType"] = data.pop("trip_type", "עצמאי")
+    return Preferences.model_validate({key: value for key, value in data.items() if value is not None})
 
 
-@app.put("/api/preferences", response_model=Preferences)
-def put_preferences(preferences: Preferences, auth=Depends(authenticated)):
+def store_preferences(preferences, auth):
     token, session = auth
     data = preferences.model_dump()
     if session["demo"]:
@@ -270,10 +278,40 @@ def put_preferences(preferences: Preferences, auth=Depends(authenticated)):
                 raise HTTPException(401, "יש להתחבר מחדש")
             sessions[token]["preferences"] = data
     else:
-        result = supabase.table("users").update({"preferences": data}).eq("id", session["user_id"]).execute()
+        row = dict(data)
+        row["trip_type"] = row.pop("tripType")
+        row["user_id"] = session["user_id"]
+        result = supabase.table("user_preferences").upsert(row, on_conflict="user_id").execute()
         if not result.data:
-            raise HTTPException(404, "לא ניתן לשמור העדפות")
+            raise HTTPException(500, "לא ניתן לשמור העדפות")
     return data
+
+
+@app.get("/api/preferences", response_model=Preferences)
+@app.get("/api/users/me/preferences", response_model=Preferences)
+def get_preferences(auth=Depends(authenticated)):
+    _, session = auth
+    return load_preferences(session)
+
+
+@app.put("/api/preferences", response_model=Preferences)
+def put_preferences(preferences: Preferences, auth=Depends(authenticated)):
+    return store_preferences(preferences, auth)
+
+
+@app.put("/api/users/me/preferences")
+def put_shared_preferences(preferences: Preferences, auth=Depends(authenticated)):
+    """Compatibility with onboarding and temporary-trip branches.
+    Preserve fields omitted by their five-field preference form.
+    """
+    _, session = auth
+    data = load_preferences(session).model_dump()
+    data.update(preferences.model_dump(exclude_unset=True))
+    combined = Preferences.model_validate(data)
+    if not combined.interests:
+        raise HTTPException(400, "יש לבחור לפחות תחום עניין אחד")
+    saved = store_preferences(combined, auth)
+    return {"status": "saved", "data": [saved]}
 
 
 # בדיקת תקינות השרת

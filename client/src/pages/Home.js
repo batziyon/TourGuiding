@@ -41,8 +41,7 @@ export default function Home() {
       </header>
 
       <main style={styles.content}>
-        <h1>שלום {user.fullName || user.email || "אורח"}!</h1>
-        <p>ברוכים הבאים ל-TourGuiding</p>
+        <section style={styles.hero}><h1>משתמש יקר שלום, לאן נוסעים היום?</h1><p>שלום {user.fullName || user.email || "אורח"}</p><p>מתכנן הטיולים החכם שלכם מבוסס AI</p></section>
         {error && <p role="alert">{error}</p>}
         {message && <p role="status">{message}</p>}
 
@@ -88,6 +87,7 @@ const styles = {
     padding: "50px",
     textAlign: "center"
   },
+  hero: { background: "linear-gradient(130deg,#a83b1c,#d3910e)", color: "white", padding: "32px", borderRadius: 20, textAlign: "right" },
   grid: {
     display: "grid",
     gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
@@ -101,7 +101,7 @@ const styles = {
     boxShadow: "0 4px 15px #0001"
   },
   button: {
-    background: "#2563eb",
+    background: "#ad4f15",
     color: "white",
     border: "none",
     padding: "12px 20px",
@@ -111,7 +111,7 @@ const styles = {
   logout: {
     border: "none",
     background: "none",
-    color: "#2563eb",
+    color: "#ad4f15",
     cursor: "pointer"
   }
 };

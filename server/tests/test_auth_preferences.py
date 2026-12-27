@@ -36,6 +36,13 @@ class FakeTable:
         self.values = values
         return self
 
+    def upsert(self, values, on_conflict):
+        self.values = values
+        self.filters = {on_conflict: values[on_conflict]}
+        if not any(row.get(on_conflict) == values[on_conflict] for row in self.rows):
+            self.rows.append(deepcopy(values))
+        return self
+
     def execute(self):
         rows = [row for row in self.rows if all(row.get(k) == v for k, v in self.filters.items())]
         if self.values is not None:
@@ -51,7 +58,9 @@ class AuthPreferencesTests(unittest.TestCase):
             {"id": 1, "email": "one@example.com", "full_name": "One", "password_hash": password, "preferences": {}},
             {"id": 2, "email": "two@example.com", "full_name": "Two", "password_hash": password, "preferences": {}},
         ]
-        main.supabase = SimpleNamespace(table=lambda name: FakeTable(self.rows))
+        self.preferences_rows = []
+        tables = {"users": self.rows, "user_preferences": self.preferences_rows}
+        main.supabase = SimpleNamespace(table=lambda name: FakeTable(tables[name]))
         main.sessions.clear()
         self.client = TestClient(main.app)
 
@@ -89,6 +98,38 @@ class AuthPreferencesTests(unittest.TestCase):
         self.assertEqual(original_trip, initial)
         self.assertEqual(self.client.put("/api/preferences", headers=self.login(), json={"difficulty":"invalid"}).status_code, 422)
 
+    def test_shared_contract_preserves_fields_and_user_isolation(self):
+        auth = self.login()
+        legacy = {"tripType": "משפחתי", "difficulty": "קשה", "interests": ["אוכל"]}
+        self.assertEqual(self.client.put("/api/preferences", headers=auth, json=legacy).status_code, 200)
+        path = "/api/users/me/preferences"
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.put(path, json={"interests": ["אוכל"]}).status_code, 401)
+        self.assertEqual(self.client.get(path, headers=auth).json()["tripType"], "משפחתי")
+        saved = self.client.put(path, headers=auth, json={"pace": "רגוע", "interests": ["תרבות"]})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json()["status"], "saved")
+        self.assertEqual(saved.json()["data"][0]["difficulty"], "קשה")
+        self.assertEqual(self.client.get("/api/preferences", headers=auth).json()["pace"], "רגוע")
+        self.assertEqual(self.client.get(path, headers=self.login("two@example.com")).json()["interests"], [])
+        self.assertEqual(self.client.put(path, headers=auth, json={"interests": []}).status_code, 400)
+        self.assertEqual(self.client.put(path, headers=auth, json={"interests": ["אוכל"] * 6}).status_code, 422)
+
+    def test_profile_notes_and_demo_variants(self):
+        auth = self.login()
+        new = {"notes":"בתי קפה מקומיים","interests":["ארכיאולוגיה","משפחות וילדים"]}
+        result = self.client.put("/api/preferences", headers=auth, json=new)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(self.client.get("/api/preferences", headers=self.login()).json()["notes"], new["notes"])
+        self.assertEqual(self.client.get("/api/preferences", headers=self.login("two@example.com")).json()["notes"], "")
+        self.assertEqual(self.client.put("/api/users/me/preferences", headers=auth, json={"pace":"רגוע"}).json()["data"][0]["notes"],new["notes"])
+        with patch.dict(os.environ, {"ENABLE_DEMO_LOGIN":"true"}):
+            solo = self.client.post("/api/demo/login?profile=solo").json()
+            family = self.client.post("/api/demo/login?profile=family").json()
+            self.assertNotEqual(solo["user_id"], family["user_id"])
+            data = self.client.get("/api/preferences", headers={"Authorization":"Bearer "+family["token"]}).json()
+            self.assertEqual(data["tripType"],"משפחתי")
+
     def test_demo_isolation(self):
         with patch.dict(os.environ, {"ENABLE_DEMO_LOGIN":"false"}):
             self.assertEqual(self.client.post("/api/demo/login").status_code, 404)
@@ -97,7 +138,7 @@ class AuthPreferencesTests(unittest.TestCase):
             headers = [{"Authorization": "Bearer " + t} for t in tokens]
             self.assertEqual(self.client.put("/api/preferences", headers=headers[0], json={"difficulty":"קשה"}).status_code, 200)
             self.assertEqual(self.client.get("/api/preferences", headers=headers[1]).json()["difficulty"], "בינוני")
-            self.assertEqual(self.rows[0]["preferences"], {})
+            self.assertEqual(self.preferences_rows, [])
 
 
 if __name__ == "__main__":

@@ -6,12 +6,14 @@ export function getUser() {
 }
 
 export function clearSession() {
-  ["user", "preferences", "tripDraft"].forEach(key => sessionStorage.removeItem(key));
+  ["user", "token", "preferences", "tripDraft"].forEach(key => sessionStorage.removeItem(key));
 }
 
 export function saveSession(user) {
   clearSession();
   sessionStorage.setItem("user", JSON.stringify(user));
+  // Compatibility with Sari's onboarding and trip-planning screens.
+  if (user.token) sessionStorage.setItem("token", user.token);
 }
 
 export async function api(path, { authenticated = true, ...options } = {}) {

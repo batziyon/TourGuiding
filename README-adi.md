@@ -1,13 +1,25 @@
 # Branch: User Stories 3 and 16
 
 ## Setup
-1. With the team, review and run `server/migrations/001_user_preferences.sql` once in the shared Supabase SQL editor. It adds a JSON preferences column to the existing users table. Do not run it against a different project. Verify the server's database credential has the necessary permissions and keep it on the server only.
-2. Keep the existing `.env` locally (never commit it). Supply SUPABASE_URL and SUPABASE_KEY as before. Optional: ENABLE_DEMO_LOGIN=true enables isolated temporary demo sessions, not shared real accounts.
-3. Run `docker compose up --build` from the repository root. Open http://localhost:3000.
-4. Test registration/sign-in with a dedicated test account, invalid password, direct profile access when logged out, logout, persistence after a new login, and changing preferences without affecting other accounts. Demo preferences are temporary.
-5. Run backend tests inside the server container: `docker compose exec server python -m unittest discover -s tests -v`.
+1. With the team, review and run `server/migrations/002_shared_preferences.sql` in a staging database first, then the shared Supabase SQL editor with team approval. It aligns with the existing `user_preferences` table used by Sari and adds a missing `full_name` column if needed. The superseded 001 migration is kept for history; 002 can preserve its existing preference data without overwriting shared-table rows. Verify schema types, unique user_id, RLS/grants and that a server-only credential has access; never expose it to the frontend.
+2. After 002, review and apply `server/migrations/003_profile_notes.sql` (adds optional AI notes).
+3. Keep the existing `.env` locally (never commit it). Supply SUPABASE_URL and SUPABASE_KEY as before. Optional: ENABLE_DEMO_LOGIN=true enables isolated temporary demo sessions, not shared real accounts.
+4. Run `docker compose up --build` from the repository root. Open http://localhost:3000.
+5. Test registration/sign-in with a dedicated test account, invalid password, direct profile access when logged out, logout, persistence after a new login, and changing preferences without affecting other accounts. Demo preferences are temporary.
+6. Run backend tests inside the server container: `docker compose exec server python -m unittest discover -s tests -v`.
 
 ## Integration
 Login and profile use an opaque bearer token. Tokens expire after 8 hours, are revoked on logout, and are held in server process memory (restart invalidates them; multi-worker production deployment requires a shared store). The app is a local-development implementation; production also needs HTTPS and rate limiting. New-trip initiation captures a copy of current preferences in sessionStorage under tripDraft for the future route-planning screen. Profile updates never write trip records. The full route planner must consume this draft when integrated; it is not implemented here.
 
 The migration is not automatically executed. No database data or main-branch changes are made by this branch alone.
+
+
+## Integration with Sari's branches (US 10 and 38)
+- The server uses the shared `user_preferences` table rather than separate profile storage.
+- Both `/api/preferences` and `/api/users/me/preferences` require the current user's bearer token. The latter accepts the onboarding form's existing fields, preserves omitted fields such as difficulty and trip type, and returns the expected save envelope.
+- Session storage provides both the user object and token key. Only this branch was modified; resolving overlapping changes in Home, Profile, InitialPreferences, Register and main.py requires team review before merge. Do not include Sari's placeholder user ID or disable TLS verification. Sari's Profile requests must also send the bearer token when merged.
+- Temporary trip changes must stay in trip state, never PUT to the profile endpoint.
+- Run frontend test: `node client/tests/auth.test.mjs`. Server tests use a substitute database and do not prove live Supabase connectivity.
+
+## AI Studio alignment (S1/S4/S5)
+Orange styling, login, two isolated demo profiles, profile identity, editable interest chips, pace, difficulty, transport, accessibility and notes. The remember-email option stores only email, not credentials or tokens. Password reset requires a verified mail/reset flow and is not implemented. Saved trips and statistics depend on the team route module; no fictional data or dead route controls are displayed. AI notes are saved but the future AI planner must consume them. Existing preference values and max five interests remain compatible with the team contract.
