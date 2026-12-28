@@ -141,5 +141,19 @@ class AuthPreferencesTests(unittest.TestCase):
             self.assertEqual(self.preferences_rows, [])
 
 
+    def test_integrated_planner_auth_and_preferences(self):
+        path = "/api/trips/plan"
+        payload = {"destination": "Jerusalem", "duration_value": 1}
+        self.assertEqual(self.client.post(path, json=payload).status_code, 401)
+        auth = self.login()
+        self.client.put("/api/preferences", headers=auth, json={"tripType": "משפחתי", "difficulty": "קל"})
+        with patch.object(main, "GEMINI_API_KEY", None):
+            self.assertEqual(self.client.post(path, headers=auth, json=payload).status_code, 503)
+            self.assertEqual(self.client.post(path, headers=auth, json={**payload, "use_profile_preferences": False, "preferences": {"trip_type": "זוגי"}}).status_code, 503)
+        self.assertEqual(self.client.get("/api/preferences", headers=auth).json()["tripType"], "משפחתי")
+        self.client.post("/api/logout", headers=auth)
+        self.assertEqual(self.client.post(path, headers=auth, json=payload).status_code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()
