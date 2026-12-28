@@ -47,3 +47,6 @@ Main planner and personal details incorporated; opaque session authentication re
 - Docker Compose rebuilt and started. After configuring GEMINI_API_KEY locally in the ignored .env and recreating the server, the planner generated a one-day Jerusalem itinerary using saved preferences. Screenshots show three stops, arrival times, descriptions and a map with the selected stop.
 - Adi reported that the saved public-transport preference remained unchanged after the temporary trip preference check, and that browser Back after logout returned to login.
 - These results supersede the earlier pending local integration test status. Keep GEMINI_API_KEY server-side and never commit it. Production readiness, independent live schema verification, exact acceptance criteria (including password reset if required), and team review remain outstanding. No main merge or database migration performed.
+
+## Sprint1 validation follow-up
+See [acceptance criteria and test results](docs/sprint1-adi-validation.md) and [UML planning sources](docs/sprint1-adi-uml.md). These supplement, not replace, the team Wiki and acceptance review.

@@ -1,11 +1,12 @@
 """API tests using an in-memory substitute for Supabase (no live data)."""
 import os
+import json
 import sys
 import unittest
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 import bcrypt
 from fastapi.testclient import TestClient
@@ -22,6 +23,8 @@ class FakeTable:
         self.rows = rows
         self.filters = {}
         self.values = None
+        self.excluded = {}
+        self.one = False
         self.fields = "*"
 
     def select(self, fields):
@@ -30,6 +33,14 @@ class FakeTable:
 
     def eq(self, field, value):
         self.filters[field] = value
+        return self
+
+    def neq(self, field, value):
+        self.excluded[field] = value
+        return self
+
+    def single(self):
+        self.one = True
         return self
 
     def update(self, values):
@@ -44,11 +55,11 @@ class FakeTable:
         return self
 
     def execute(self):
-        rows = [row for row in self.rows if all(row.get(k) == v for k, v in self.filters.items())]
+        rows = [row for row in self.rows if all(row.get(k) == v for k, v in self.filters.items()) and all(row.get(k) != v for k, v in self.excluded.items())]
         if self.values is not None:
             for row in rows:
                 row.update(deepcopy(self.values))
-        return SimpleNamespace(data=deepcopy(rows))
+        return SimpleNamespace(data=deepcopy(rows[0] if self.one and rows else rows))
 
 
 class AuthPreferencesTests(unittest.TestCase):
@@ -72,6 +83,55 @@ class AuthPreferencesTests(unittest.TestCase):
     def test_bad_password_and_missing_token(self):
         self.assertEqual(self.client.post("/api/login", json={"email": "one@example.com", "password": "wrong"}).status_code, 401)
         self.assertEqual(self.client.get("/api/preferences").status_code, 401)
+
+    def test_login_fields_and_identity(self):
+        for email in ("", "not-an-email"):
+            self.assertEqual(self.client.post("/api/login", json={"email": email, "password": "testpass123"}).status_code, 400)
+        self.assertEqual(self.client.post("/api/login", json={"email": "one@example.com", "password": ""}).status_code, 401)
+        self.assertEqual(self.client.post("/api/login", json={"email": "one@example.com"}).status_code, 422)
+        self.assertEqual(self.client.post("/api/login", json={"email": "not-found@example.com", "password": "testpass123"}).status_code, 401)
+        identity = self.client.get("/api/me", headers=self.login(" ONE@EXAMPLE.COM ")).json()
+        self.assertEqual(identity["fullName"], "One")
+        self.assertNotIn("password_hash", identity)
+        self.assertNotIn("password", identity)
+
+    def test_planner_uses_snapshot_and_does_not_save_temporary_preferences(self):
+        auth = self.login()
+        initial = {"tripType": "משפחתי", "transport": "תחבורה ציבורית", "difficulty": "קל", "notes": "מוזיאונים"}
+        saved = self.client.put("/api/preferences", headers=auth, json=initial).json()
+        stops = [{"name": f"Test stop {i}", "lat": 31.7+i/100, "lng": 35.2, "duration_minutes": 30} for i in range(3)]
+        generator = Mock(return_value=SimpleNamespace(text=json.dumps({"stops": stops})))
+        fake_genai = SimpleNamespace(Client=lambda **kwargs: SimpleNamespace(models=SimpleNamespace(generate_content=generator)))
+        fake_types = SimpleNamespace(GenerateContentConfig=lambda **kwargs: kwargs)
+        path = "/api/trips/plan"
+        request = {"destination": "Jerusalem", "duration_value": 1}
+        with patch.object(main, "genai", fake_genai), patch.object(main, "types", fake_types, create=True), patch.object(main, "GEMINI_API_KEY", "fake-key"):
+            default_result = self.client.post(path, headers=auth, json=request)
+            self.assertEqual(default_result.status_code, 200)
+            self.assertEqual(default_result.json()["transport"], "תחבורה ציבורית")
+            self.assertIn("מוזיאונים", generator.call_args.kwargs["contents"])
+            self.assertEqual(len(default_result.json()["stops"]), 3)
+            snapshot = {**saved, "trip_type": saved["tripType"], "transport": "הליכה"}
+            temp_result = self.client.post(path, headers=auth, json={**request, "use_profile_preferences": False, "preferences": snapshot})
+            self.assertEqual(temp_result.status_code, 200)
+            self.assertEqual(temp_result.json()["transport"], "הליכה")
+        self.assertEqual(self.client.get("/api/preferences", headers=auth).json(), saved)
+        self.assertEqual(default_result.json()["transport"], "תחבורה ציבורית")
+
+
+    def test_integrated_personal_details_preserve_identity_and_preferences(self):
+        auth = self.login()
+        self.assertEqual(self.client.get("/api/profile").status_code, 401)
+        saved = self.client.put("/api/preferences", headers=auth, json={"transport": "הליכה"}).json()
+        data = {"full_name": "Updated Name", "email": "one@example.com", "city": "Test City", "phone": "0501234567"}
+        result = self.client.patch("/api/profile", headers=auth, json=data)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(self.client.get("/api/me", headers=auth).json()["fullName"], "Updated Name")
+        self.assertEqual(self.client.get("/api/preferences", headers=auth).json(), saved)
+        self.assertEqual(self.client.get("/api/profile", headers=self.login("two@example.com")).json()["full_name"], "Two")
+        self.assertEqual(self.client.patch("/api/profile", headers=auth, json={**data, "email": "two@example.com"}).status_code, 409)
+        self.client.post("/api/logout", headers=auth)
+        self.assertEqual(self.client.get("/api/profile", headers=auth).status_code, 401)
 
     def test_logout_revokes_token(self):
         auth = self.login()

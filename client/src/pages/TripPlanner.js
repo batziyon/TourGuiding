@@ -38,6 +38,7 @@ export default function TripPlanner() {
   });
 
   const [isLoading, setIsLoading] = useState(false);
+  const [preferencesReady, setPreferencesReady] = useState(false);
   const [error, setError] = useState("");
   const [planResult, setPlanResult] = useState(null);
   const [selectedStopOrder, setSelectedStopOrder] = useState(null);
@@ -58,6 +59,7 @@ export default function TripPlanner() {
           const normalized = {...prefs, trip_type: prefs.tripType || prefs.trip_type || "עצמאי"};
           setProfilePrefs(normalized);
           setTempPrefs(normalized);
+          setPreferencesReady(true);
         }
       } catch (err) {
         setError(err.message);
@@ -79,6 +81,7 @@ export default function TripPlanner() {
   };
     const handlePlanTrip = async (e) => {
     if (e) e.preventDefault();
+    if (!preferencesReady) { setError("יש לטעון את העדפות המשתמש לפני תכנון הטיול."); return; }
     setError("");
     setPlanResult(null);         // מוחק מיד את המסלול הקודם
     setSelectedStopOrder(null);
@@ -328,7 +331,7 @@ export default function TripPlanner() {
             </div>
           )}
 
-          <button style={styles.button} disabled={isLoading}>
+          <button style={styles.button} disabled={isLoading || !preferencesReady}>
             {isLoading ? "בונה עבורך מסלול חכם..." : "צור מסלול טיול"}
           </button>
         </form>

@@ -5,7 +5,13 @@ export function getUser() {
   catch { return null; }
 }
 
+export function hasSession() {
+  return Boolean(getUser()?.token);
+}
+
 export function clearSession() {
+  // Remove legacy tokens left by the previous main-branch login.
+  if (typeof localStorage !== "undefined") localStorage.removeItem("token");
   ["user", "token", "preferences", "tripDraft"].forEach(key => sessionStorage.removeItem(key));
 }
 

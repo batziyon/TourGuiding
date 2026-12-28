@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 
-const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8000";
+import { api, getUser } from "../auth";
 const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
 
@@ -28,7 +28,7 @@ export default function PersonalDetails() {
   const [successMessage, setSuccessMessage] = useState("");
 
   const getToken = () =>
-    sessionStorage.getItem("token") || localStorage.getItem("token") || "";
+    getUser()?.token || "";
 
   const loadProfile = useCallback(async () => {
     setIsLoading(true);
@@ -44,19 +44,7 @@ export default function PersonalDetails() {
     }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/profile`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || "לא ניתן לטעון את פרטי הפרופיל.");
-      }
-
-      const data = await response.json();
+      const data = await api("/profile");
       const loaded = {
         full_name: data.full_name || "",
         email: data.email || "",
@@ -137,12 +125,8 @@ export default function PersonalDetails() {
 
     setIsSaving(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/profile`, {
+      const updated = await api("/profile", {
         method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
         body: JSON.stringify({
           full_name: formData.full_name.trim(),
           email: formData.email.trim(),
@@ -150,13 +134,6 @@ export default function PersonalDetails() {
           phone: formData.phone.trim()
         })
       });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || "שמירת הפרטים נכשלה.");
-      }
-
-      const updated = await response.json();
       const saved = {
         full_name: updated.full_name || "",
         email: updated.email || "",

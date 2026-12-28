@@ -8,7 +8,7 @@ globalThis.sessionStorage = {
   removeItem: k => store.delete(k)
 };
 const source = readFileSync(new URL("../src/auth.js", import.meta.url), "utf8");
-const { saveSession, clearSession, beginTrip } = await import("data:text/javascript," + encodeURIComponent(source));
+const { saveSession, clearSession, beginTrip, hasSession } = await import("data:text/javascript," + encodeURIComponent(source));
 saveSession({token:"test-token"});
 assert.equal(store.get("token"), "test-token");
 let prefs = {difficulty:"קל",interests:["אוכל"]};
@@ -116,3 +116,19 @@ assert.equal(redirected, null);
 
 
 console.log("All authentication tests passed");
+
+// US3: old main-branch tokens cannot grant access after logout.
+const oldStore = new Map([["token", "legacy-token"], ["tourguidingRememberedEmail", "test@example.com"]]);
+globalThis.localStorage = { removeItem: key => oldStore.delete(key) };
+assert.equal(hasSession(), false);
+saveSession({token: "active-token"});
+assert.equal(hasSession(), true);
+clearSession();
+assert.equal(hasSession(), false);
+assert.equal(oldStore.has("token"), false);
+assert.equal(oldStore.has("tourguidingRememberedEmail"), true);
+
+// US16: failed persistence must surface as an error.
+globalThis.fetch = async () => ({ok:false, status:500, json:async()=>({detail:"save failed"})});
+await assert.rejects(api("/preferences", {method:"PUT",body:"{}"}), /save failed/);
+console.log("Protected-route state, legacy logout and failed preference save passed");
