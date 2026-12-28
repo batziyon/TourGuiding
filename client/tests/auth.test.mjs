@@ -28,3 +28,91 @@ clearSession();
 assert.equal(store.size,0);
 assert.equal(store.get("token"), undefined);
 console.log("Trip snapshot defaults and session clearing passed");
+const { api, getUser } = await import(
+  "data:text/javascript," + encodeURIComponent(source)
+);
+
+
+// Test: Replace previous session
+saveSession({ token: "old-token" });
+store.set("tripDraft", "old draft");
+
+
+saveSession({ token: "new-token" });
+
+
+assert.equal(getUser().token, "new-token");
+assert.equal(store.has("tripDraft"), false);
+
+
+// Test: Expired session
+let redirected = null;
+
+
+globalThis.window = {
+  location: {
+    replace: path => {
+      redirected = path;
+    }
+  }
+};
+
+
+globalThis.fetch = async (_url, opts) => {
+  assert.equal(
+    opts.headers.Authorization,
+    "Bearer new-token"
+  );
+
+
+  return {
+    ok: false,
+    status: 401,
+    json: async () => ({
+      detail: "Session expired"
+    })
+  };
+};
+
+
+await assert.rejects(
+  api("/preferences"),
+  /Session expired/
+);
+
+
+assert.equal(store.size, 0);
+assert.equal(redirected, "/login");
+
+
+// Test: Invalid login
+redirected = null;
+
+
+globalThis.fetch = async (_url, opts) => {
+  assert.equal(opts.headers.Authorization, undefined);
+
+
+  return {
+    ok: false,
+    status: 401,
+    json: async () => ({
+      detail: "Invalid credentials"
+    })
+  };
+};
+
+
+await assert.rejects(
+  api("/login", {
+    method: "POST",
+    authenticated: false
+  }),
+  /Invalid credentials/
+);
+
+
+assert.equal(redirected, null);
+
+
+console.log("All authentication tests passed");
