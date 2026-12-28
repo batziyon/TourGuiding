@@ -50,3 +50,10 @@ Main planner and personal details incorporated; opaque session authentication re
 
 ## Sprint1 validation follow-up
 See [acceptance criteria and test results](docs/sprint1-adi-validation.md) and [UML planning sources](docs/sprint1-adi-uml.md). These supplement, not replace, the team Wiki and acceptance review.
+
+## Stage E – isolated integration and browser tests
+Test plan: [docs/stage-e-adi-test-plan.md](docs/stage-e-adi-test-plan.md). From repository root, run:
+```sh
+docker compose -f docker-compose.e2e.yml run --build --rm tests
+```
+The separate test image builds React, starts the actual FastAPI app with fixture-only database and Gemini, runs 10 HTTP integration cases and 10 Playwright browser counterparts. No shared database keys are needed. The container has no external network at runtime. A non-zero result is failure; retain the terminal output as evidence. The Docker image/build and browser run are still unverified; HTTP suite passed locally on 2026-12-28 (10/10).
