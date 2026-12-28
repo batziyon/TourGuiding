@@ -29,3 +29,5 @@ Orange styling, login, two isolated demo profiles, profile identity, editable in
 - Backend unit tests: 7 passed in 6.432 seconds, using an isolated container without network access.
 - Docker Compose built and started both client and server. Manual checks confirmed successful login, invalid-password rejection, profile preference updates and copying current preferences into a new trip draft.
 - Full route-planner integration and live database schema verification remain pending; the above checks do not establish production readiness.
+
+- Manual logout verification: after creating a trip draft and signing out, `sessionStorage.getItem("tripDraft")` returned `null` (reported by Adi).
