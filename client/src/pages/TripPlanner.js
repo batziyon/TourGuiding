@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { clearSession } from "../auth";
+import { api, clearSession, getUser } from "../auth";
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8000";
 
@@ -43,18 +43,15 @@ export default function TripPlanner() {
   const [selectedStopOrder, setSelectedStopOrder] = useState(null);
 
   const getToken = () =>
-    sessionStorage.getItem("token") || localStorage.getItem("token") || "";
+    getUser()?.token || "";
 
   useEffect(() => {
     const fetchPreferences = async () => {
       const token = getToken();
       if (!token) { clearSession(); window.location.replace("/login"); return; }
       try {
-        const res = await fetch(`${API_BASE_URL}/api/preferences`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const data = await res.json();
+        const data = await api("/preferences");
+        {
           let draft;
           try { draft = JSON.parse(sessionStorage.getItem("tripDraft") || "null"); } catch {}
           const prefs = draft?.preferences || data;
@@ -62,8 +59,8 @@ export default function TripPlanner() {
           setProfilePrefs(normalized);
           setTempPrefs(normalized);
         }
-      } catch {
-        // במקרה של כשל טעינה נשאר עם ברירת מחדל
+      } catch (err) {
+        setError(err.message);
       }
     };
     fetchPreferences();
