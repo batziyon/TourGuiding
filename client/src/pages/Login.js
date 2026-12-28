@@ -24,6 +24,9 @@ export default function Login() {
       }
 
       sessionStorage.setItem("user", JSON.stringify(data));
+      if (data.token) {
+        sessionStorage.setItem("token", data.token);
+      }
       navigate("/home");
     } catch (err) {
       setError(err.message || "שגיאה בהתחברות");
