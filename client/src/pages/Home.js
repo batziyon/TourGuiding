@@ -224,6 +224,7 @@ export default function Home() {
       <header style={styles.header}>
         <h2>TourGuiding</h2>
         <nav>
+          <Link to="/plan">תכנון מסלול AI</Link>
           <Link to="/profile">הפרופיל שלי</Link>
           {" | "}
           <button onClick={logout} style={styles.logout}>

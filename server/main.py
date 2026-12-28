@@ -1,13 +1,24 @@
-
+import json
+import jwt
 import os
 import re
-import bcrypt
+import time
+import secrets
+from datetime import datetime, timedelta
+from typing import List, Literal, Optional
 
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from supabase import create_client, Client
+import bcrypt
 from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from supabase import Client, create_client
+
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:
+    genai = None
 
 # טעינת משתני סביבה
 load_dotenv()
@@ -29,57 +40,302 @@ supabase_key = os.getenv("SUPABASE_KEY")
 
 supabase: Client = create_client(supabase_url, supabase_key)
 
+# מפתח Gemini עבור US 24
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-# מבנה הנתונים להרשמה
+# הגדרות JWT לשמירת התחברות גם לאחר הפעלה מחדש של השרת
+JWT_SECRET = os.getenv("JWT_SECRET", "dev-tourguiding-secret-key-change-me")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_DAYS = 7
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PHONE_REGEX = re.compile(r"^[0-9+\-\s()]{7,20}$")
+
+
+# ---------------------------------------------------------
+# מודלים (Pydantic)
+# ---------------------------------------------------------
 class RegisterCredentials(BaseModel):
     full_name: str
     email: str
     password: str
 
 
-# מבנה הנתונים לכניסה
 class UserCredentials(BaseModel):
     email: str
     password: str
 
 
-# בדיקת תקינות אימייל
-def validate_email(email: str):
-    pattern = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+class ProfileResponse(BaseModel):
+    full_name: str
+    email: str
+    city: Optional[str] = ""
+    phone: Optional[str] = ""
 
-    if not re.match(pattern, email):
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=255)
+    email: str = Field(..., min_length=5, max_length=255)
+    city: Optional[str] = Field(default="", max_length=255)
+    phone: Optional[str] = Field(default="", max_length=30)
+
+
+class TripPreferencesInput(BaseModel):
+    interests: List[str] = Field(default_factory=list)
+    trip_type: str = "עצמאי"
+    difficulty: str = "בינוני"
+    transport: str = "רכב"
+    pace: Optional[str] = "בינוני"
+    budget: Optional[str] = "בינוני"
+    accessibility: Optional[str] = "ללא דרישות מיוחדות"
+    notes: Optional[str] = ""
+
+
+class TripPlanRequest(BaseModel):
+    destination: str = Field(..., min_length=2, max_length=150)
+    duration_value: int = Field(..., ge=1, le=30)
+    duration_unit: Literal["hours", "days"] = "days"
+    start_time: Optional[str] = "09:00"
+    use_profile_preferences: bool = True
+    preferences: Optional[TripPreferencesInput] = None
+
+
+class PlannedStop(BaseModel):
+    order: int
+    day: int
+    name: str
+    description: str
+    location_name: str
+    lat: float
+    lng: float
+    estimated_arrival: str
+    duration_minutes: int
+    category: Optional[str] = ""
+
+
+class TripPlanResponse(BaseModel):
+    destination: str
+    duration_value: int
+    duration_unit: str
+    transport: str
+    availability_warning: Optional[str] = None
+    stops: List[PlannedStop]
+
+
+# ---------------------------------------------------------
+# פונקציות עזר לאימות וולידציה
+# ---------------------------------------------------------
+def validate_email(email: str):
+    if not EMAIL_REGEX.match(email):
         raise HTTPException(
-            status_code=400,
-            detail="כתובת האימייל אינה תקינה"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="כתובת האימייל אינה תקינה",
         )
 
+def create_session_token(user_id: int) -> str:
+    payload = {
+        "sub": str(user_id),
+        "exp": datetime.utcnow() + timedelta(days=JWT_EXPIRE_DAYS),
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
-# --- הרשמת משתמש חדש ---
+
+def get_current_user_id(authorization: Optional[str] = Header(default=None)) -> int:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="נדרשת התחברות למערכת כדי לגשת לפעולה זו.",
+        )
+
+    token = authorization.replace("Bearer ", "", 1).strip()
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        user_id = payload.get("sub")
+        if user_id is None:
+            raise ValueError("Missing sub")
+        return int(user_id)
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="תוקף ההתחברות פג. יש להתחבר מחדש.",
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="אסימון ההתחברות אינו תקין. יש להתחבר מחדש.",
+        )
+
+def validate_profile_data(payload: ProfileUpdateRequest) -> dict:
+    full_name = payload.full_name.strip()
+    email = payload.email.strip().lower()
+    city = (payload.city or "").strip()
+    phone = (payload.phone or "").strip()
+
+    if len(full_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="השם המלא חייב להכיל לפחות 2 תווים.",
+        )
+
+    validate_email(email)
+
+    if city and len(city) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="שם העיר חייב להכיל לפחות 2 תווים.",
+        )
+
+    if phone and not PHONE_REGEX.match(phone):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="מספר הטלפון אינו תקין (יש להזין 7-20 תווים, ספרות וסימנים מותרים בלבד).",
+        )
+
+    return {
+        "full_name": full_name,
+        "email": email,
+        "city": city,
+        "phone": phone,
+    }
+
+
+def _fetch_user_preferences_from_db(user_id: int) -> TripPreferencesInput:
+    try:
+        res = (
+            supabase.table("user_preferences")
+            .select("*")
+            .eq("user_id", user_id)
+            .execute()
+        )
+        if res.data:
+            row = res.data[0]
+            return TripPreferencesInput(
+                interests=row.get("interests") or [],
+                trip_type=row.get("trip_type") or "עצמאי",
+                difficulty=row.get("difficulty") or "בינוני",
+                transport=row.get("transport") or "רכב",
+                pace=row.get("pace") or "בינוני",
+                budget=row.get("budget") or "בינוני",
+                accessibility=row.get("accessibility") or "ללא דרישות מיוחדות",
+                notes=row.get("notes") or "",
+            )
+    except Exception:
+        pass
+    return TripPreferencesInput()
+
+
+def _estimate_travel_minutes(transport: str) -> int:
+    mapping = {
+        "הליכה": 20,
+        "תחבורה ציבורית": 25,
+        "אופניים": 15,
+        "רכב": 15,
+    }
+    return mapping.get(transport, 20)
+
+
+def _post_process_and_validate_stops(
+    raw_stops: list,
+    duration_value: int,
+    duration_unit: str,
+    start_time_str: str,
+    transport: str,
+) -> tuple[List[PlannedStop], Optional[str]]:
+    seen_names = set()
+    cleaned_stops: List[PlannedStop] = []
+
+    try:
+        start_hour, start_minute = map(int, (start_time_str or "09:00").split(":"))
+    except Exception:
+        start_hour, start_minute = 9, 0
+
+    travel_gap = _estimate_travel_minutes(transport)
+    current_day = 1
+    current_dt = datetime(2026, 1, 1, start_hour, start_minute)
+
+    for item in raw_stops:
+        name = str(item.get("name", "")).strip()
+        if not name:
+            continue
+        norm_name = name.lower()
+        if norm_name in seen_names:
+            continue
+        seen_names.add(norm_name)
+
+        try:
+            lat = float(item.get("lat"))
+            lng = float(item.get("lng"))
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                continue
+        except (TypeError, ValueError):
+            continue
+
+        day = int(item.get("day") or 1)
+        if duration_unit == "hours":
+            day = 1
+        else:
+            day = max(1, min(day, duration_value))
+
+        if day > current_day:
+            current_day = day
+            current_dt = datetime(2026, 1, 1, start_hour, start_minute)
+
+        visit_duration = int(item.get("duration_minutes") or 60)
+        visit_duration = max(20, min(visit_duration, 240))
+
+        order_num = len(cleaned_stops) + 1
+        if order_num > 1 and day == current_day:
+            current_dt += timedelta(minutes=travel_gap)
+
+        cleaned_stops.append(
+            PlannedStop(
+                order=order_num,
+                day=day,
+                name=name,
+                description=str(item.get("description", "")).strip(),
+                location_name=str(item.get("location_name", name)).strip(),
+                lat=round(lat, 6),
+                lng=round(lng, 6),
+                estimated_arrival=current_dt.strftime("%H:%M"),
+                duration_minutes=visit_duration,
+                category=str(item.get("category", "")).strip(),
+            )
+        )
+        current_dt += timedelta(minutes=visit_duration)
+
+    warning = None
+    if len(cleaned_stops) < 3:
+        warning = (
+            f"נמצאו רק {len(cleaned_stops)} תחנות מתאימות העונות על ההעדפות והמגבלות ליעד זה. "
+            "ניתן להרחיב את תחומי העניין או לשנות את סוג הטיול כדי לקבל תחנות נוספות."
+        )
+
+    return cleaned_stops, warning
+
+
+# ---------------------------------------------------------
+# הרשמת משתמש חדש
+# ---------------------------------------------------------
 @app.post("/api/register")
 def register(credentials: RegisterCredentials):
-
     full_name = credentials.full_name.strip()
     email = credentials.email.strip().lower()
     password = credentials.password
 
-    # בדיקת שם מלא
     if not full_name:
         raise HTTPException(
-            status_code=400,
-            detail="נא להזין שם מלא"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="נא להזין שם מלא",
         )
 
-    # בדיקת אימייל
     validate_email(email)
 
-    # בדיקת סיסמה
     if len(password) < 8:
         raise HTTPException(
-            status_code=400,
-            detail="הסיסמה חייבת להכיל לפחות 8 תווים"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="הסיסמה חייבת להכיל לפחות 8 תווים",
         )
 
-    # בדיקה אם האימייל כבר קיים
     existing = (
         supabase.table("users")
         .select("id")
@@ -89,39 +345,41 @@ def register(credentials: RegisterCredentials):
 
     if existing.data:
         raise HTTPException(
-            status_code=400,
-            detail="האימייל כבר רשום במערכת"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="האימייל כבר רשום במערכת",
         )
 
-    # יצירת Hash לסיסמה
     password_hash = bcrypt.hashpw(
         password.encode("utf-8"),
-        bcrypt.gensalt()
+        bcrypt.gensalt(),
     ).decode("utf-8")
 
-    # שמירת המשתמש בבסיס הנתונים
     result = supabase.table("users").insert({
         "full_name": full_name,
         "email": email,
-        "password_hash": password_hash
+        "password_hash": password_hash,
     }).execute()
+
+    user_id = int(result.data[0]["id"])
+    token = create_session_token(user_id)
 
     return {
         "message": "ההרשמה הושלמה בהצלחה!",
-        "user_id": result.data[0]["id"]
+        "user_id": user_id,
+        "token": token,
     }
 
 
-# --- כניסת משתמש ---
+# ---------------------------------------------------------
+# כניסת משתמש
+# ---------------------------------------------------------
 @app.post("/api/login")
 def login(credentials: UserCredentials):
-
     email = credentials.email.strip().lower()
     password = credentials.password
 
     validate_email(email)
 
-    # חיפוש המשתמש
     result = (
         supabase.table("users")
         .select("*")
@@ -131,31 +389,250 @@ def login(credentials: UserCredentials):
 
     if not result.data:
         raise HTTPException(
-            status_code=401,
-            detail="מייל או סיסמה שגויים"
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="מייל או סיסמה שגויים",
         )
 
     user = result.data[0]
 
-    # בדיקת סיסמה
     password_matches = bcrypt.checkpw(
         password.encode("utf-8"),
-        user["password_hash"].encode("utf-8")
+        user["password_hash"].encode("utf-8"),
     )
 
     if not password_matches:
         raise HTTPException(
-            status_code=401,
-            detail="מייל או סיסמה שגויים"
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="מייל או סיסמה שגויים",
         )
+
+    user_id = int(user["id"])
+    token = create_session_token(user_id)
 
     return {
         "message": f"ברוך הבא, {user.get('full_name', email)}!",
-        "user_id": user["id"]
+        "user_id": user_id,
+        "token": token,
     }
 
 
+# ---------------------------------------------------------
+# GET /api/profile - שליפת פרטי הפרופיל של המשתמש המחובר (US 13)
+# ---------------------------------------------------------
+@app.get("/api/profile", response_model=ProfileResponse)
+def get_my_profile(current_user_id: int = Depends(get_current_user_id)):
+    try:
+        result = (
+            supabase.table("users")
+            .select("full_name, email, city, phone")  # לא שולפים password_hash
+            .eq("id", current_user_id)
+            .single()
+            .execute()
+        )
+        data = result.data
+        if not data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="לא נמצא פרופיל עבור המשתמש המחובר.",
+            )
+
+        return ProfileResponse(
+            full_name=data.get("full_name") or "",
+            email=data.get("email") or "",
+            city=data.get("city") or "",
+            phone=data.get("phone") or "",
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="אירעה שגיאה בטעינת פרטי הפרופיל. נסו שוב.",
+        )
+
+
+# ---------------------------------------------------------
+# PATCH /api/profile - עדכון פרטי הפרופיל של המשתמש המחובר (US 13)
+# ---------------------------------------------------------
+@app.patch("/api/profile", response_model=ProfileResponse)
+def update_my_profile(
+    payload: ProfileUpdateRequest,
+    current_user_id: int = Depends(get_current_user_id),
+):
+    cleaned = validate_profile_data(payload)
+
+    # בדיקת כפילות אימייל מול משתמשים אחרים
+    existing_email_res = (
+        supabase.table("users")
+        .select("id")
+        .eq("email", cleaned["email"])
+        .neq("id", current_user_id)
+        .execute()
+    )
+    if existing_email_res.data:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail='כתובת הדוא"ל שהוזנה כבר רשומה למשתמש אחר במערכת.',
+        )
+
+    # עדכון השדות המותרים בלבד בטבלת users
+    try:
+        update_res = (
+            supabase.table("users")
+            .update(cleaned)
+            .eq("id", current_user_id)
+            .execute()
+        )
+        if not update_res.data:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="לא ניתן לשמור את השינויים כרגע.",
+            )
+
+        updated = update_res.data[0]
+        return ProfileResponse(
+            full_name=updated.get("full_name") or "",
+            email=updated.get("email") or "",
+            city=updated.get("city") or "",
+            phone=updated.get("phone") or "",
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="אירעה שגיאה בשמירת פרטי הפרופיל. נסו שוב.",
+        )
+
+
+# ---------------------------------------------------------
+# GET /api/preferences - שליפת העדפות הפרופיל הקבועות (US 24)
+# ---------------------------------------------------------
+@app.get("/api/preferences", response_model=TripPreferencesInput)
+def get_my_preferences(current_user_id: int = Depends(get_current_user_id)):
+    return _fetch_user_preferences_from_db(current_user_id)
+
+
+# ---------------------------------------------------------
+# POST /api/trips/plan - יצירת מסלול טיול מבוסס AI (US 24)
+# ---------------------------------------------------------
+@app.post("/api/trips/plan", response_model=TripPlanResponse)
+def plan_trip_with_ai(
+    payload: TripPlanRequest,
+    current_user_id: int = Depends(get_current_user_id),
+):
+    destination = payload.destination.strip()
+    if len(destination) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="נא להזין יעד תקין לטיול.",
+        )
+
+    if payload.use_profile_preferences or payload.preferences is None:
+        prefs = _fetch_user_preferences_from_db(current_user_id)
+    else:
+        prefs = payload.preferences
+
+    if not genai or not GEMINI_API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="שירות ה-AI אינו זמין כרגע (חסר מפתח GEMINI_API_KEY בשרת).",
+        )
+
+    duration_label = (
+        f"{payload.duration_value} שעות"
+        if payload.duration_unit == "hours"
+        else f"{payload.duration_value} ימים"
+    )
+    interests_text = ", ".join(prefs.interests) if prefs.interests else "כללי"
+
+    prompt = f"""
+אתה מתכנן טיולים מקצועי. צור מסלול טיול מובנה בעברית בהתאם לנתונים הבאים:
+- יעד: {destination}
+- משך הטיול: {duration_label}
+- שעת התחלה מועדפת: {payload.start_time or "09:00"}
+- תחומי עניין: {interests_text}
+- סוג הטיול: {prefs.trip_type}
+- רמת קושי: {prefs.difficulty}
+- אמצעי תחבורה: {prefs.transport}
+- קצב ותקציב: {prefs.pace}, {prefs.budget}
+- נגישות והערות: {prefs.accessibility} {prefs.notes}
+
+דרישות חובה:
+1. החזר לפחות 3 תחנות אמיתיות ומתאימות ליעד (אם קיימות מספיק אפשרויות).
+2. אל תחזיר תחנות כפולות.
+3. לכל תחנה חובה לספק קואורדינטות גיאוגרפיות אמיתיות ומדויקות (lat, lng) להצגה על גבי מפה.
+4. סדר את התחנות בסדר גיאוגרפי והגיוני לביקור.
+
+החזר JSON בלבד במבנה הבא (ללא טקסט מסביב):
+{{
+  "stops": [
+    {{
+      "day": 1,
+      "name": "שם התחנה",
+      "description": "תיאור קצר של הפעילות",
+      "location_name": "כתובת או אזור",
+      "lat": 31.7767,
+      "lng": 35.2345,
+      "duration_minutes": 60,
+      "category": "תרבות / טבע / אוכל"
+    }}
+  ]
+}}
+"""
+
+    raw_stops = None
+    for attempt in range(3):  # עד 3 ניסיונות אוטומטיים
+        try:
+            client = genai.Client(api_key=GEMINI_API_KEY)
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.4,
+                ),
+            )
+            raw_text = (response.text or "").strip()
+            if raw_text.startswith("```"):
+                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text).strip()
+            parsed = json.loads(raw_text)
+            raw_stops = parsed.get("stops", [])
+            break
+        except Exception as e:
+            print(f"GEMINI ATTEMPT {attempt + 1} ERROR: {e}")
+            if attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+            if attempt < 2:
+                time.sleep(0.5)
+
+    if raw_stops is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="אירעה שגיאה בתקשורת עם מודל ה-AI ביצירת המסלול. אנא נסו שוב.",
+        )
+
+    stops, warning = _post_process_and_validate_stops(
+        raw_stops=raw_stops,
+        duration_value=payload.duration_value,
+        duration_unit=payload.duration_unit,
+        start_time_str=payload.start_time or "09:00",
+        transport=prefs.transport,
+    )
+
+    return TripPlanResponse(
+        destination=destination,
+        duration_value=payload.duration_value,
+        duration_unit=payload.duration_unit,
+        transport=prefs.transport,
+        availability_warning=warning,
+        stops=stops,
+    )
+    
+
+# ---------------------------------------------------------
 # בדיקת תקינות השרת
+# ---------------------------------------------------------
 @app.get("/api/health")
 def health_check():
     return {"status": "ok"}
@@ -167,4 +644,3 @@ def hello(name: str):
 
 from preferences import router as preferences_router
 app.include_router(preferences_router)
-
