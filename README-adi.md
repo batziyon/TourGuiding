@@ -31,3 +31,10 @@ Orange styling, login, two isolated demo profiles, profile identity, editable in
 - Full route-planner integration and live database schema verification remain pending; the above checks do not establish production readiness.
 
 - Manual logout verification: after creating a trip draft and signing out, `sessionStorage.getItem("tripDraft")` returned `null` (reported by Adi).
+
+## Main integration review (2026-12-28)
+- Main now includes `/plan`, `TripPlanner.js`, `/api/trips/plan`, and profile GET/PATCH endpoints. Preserve these features during integration.
+- Main uses JWT authentication while this branch uses opaque sessions. Agree on one server authentication contract before combining endpoints; preserve logout revocation and expiry tests. Avoid accepting arbitrary user IDs from clients.
+- TripPlanner currently fetches profile preferences independently; integrate the tripDraft snapshot and keep temporary changes separate from saved profile preferences.
+- Shared database schema was inspected read-only: integer users.id and user_preferences.user_id, unique user_id, and all fields required by this branch are present. Manual login and preference persistence across logout/login were reported successful. No schema migration was applied during this review.
+- Resolve overlapping Home, Login, Profile, server/main.py and requirements.txt changes on an integration branch and rerun frontend/backend tests before merging. No merge performed.
