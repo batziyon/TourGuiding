@@ -23,3 +23,9 @@ The migration is not automatically executed. No database data or main-branch cha
 
 ## AI Studio alignment (S1/S4/S5)
 Orange styling, login, two isolated demo profiles, profile identity, editable interest chips, pace, difficulty, transport, accessibility and notes. The remember-email option stores only email, not credentials or tokens. Password reset requires a verified mail/reset flow and is not implemented. Saved trips and statistics depend on the team route module; no fictional data or dead route controls are displayed. AI notes are saved but the future AI planner must consume them. Existing preference values and max five interests remain compatible with the team contract.
+
+## Local verification – 2026-12-28
+- Frontend authentication tests passed in Node 22 via Docker.
+- Backend unit tests: 7 passed in 6.432 seconds, using an isolated container without network access.
+- Docker Compose built and started both client and server. Manual checks confirmed successful login, invalid-password rejection, profile preference updates and copying current preferences into a new trip draft.
+- Full route-planner integration and live database schema verification remain pending; the above checks do not establish production readiness.
