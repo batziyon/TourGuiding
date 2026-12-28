@@ -44,6 +44,7 @@ export default function Profile() {
         <div className="tg-identity"><div className="tg-avatar" aria-hidden="true">{(user.fullName||"א").trim().slice(0,2)}</div><div><p className="tg-muted">פרופיל משתמש והעדפות קבועות</p><h1>{user.fullName}</h1>{user.email&&<p dir="ltr">{user.email}</p>}{user.createdAt&&<p className="tg-muted">חבר ב־TourGuiding מאז {new Date(user.createdAt).toLocaleDateString("he-IL",{year:"numeric",month:"long"})}</p>}</div></div>
         <button className="tg-choice" type="button" onClick={logout} disabled={busy}>התנתק ↗</button>
       </section>
+      {!user.demo && <Link to="/personal-details">עריכת פרטים אישיים</Link>}
       <aside className="tg-info"><strong>הפרדה מוחלטת בין העדפות קבועות לשינויים בטיול בודד</strong><div>העדפות הפרופיל משמשות ברירת מחדל לתכנון טיולים חדשים. שינוי הגדרות בטיול פעיל נשמר עבור הטיול הנוכחי בלבד, ואינו משנה את הפרופיל הקבוע.</div></aside>
       <form className="tg-card" onSubmit={save}>
         <div className="tg-split"><h2>העדפות הפרופיל הקבועות שלך</h2><button className="tg-primary" type="submit" disabled={busy}>{busy?"שומר...":"שמור שינויים בפרופיל"}</button></div>

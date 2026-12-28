@@ -21,7 +21,7 @@ export default function Home() {
   };
   const startTrip = async () => {
     setBusy(true); setError(""); setMessage("");
-    try { await beginTrip(); setMessage("טיוטת טיול חדשה הוכנה עם ההעדפות מהפרופיל. מסך תכנון המסלול עדיין בפיתוח."); }
+    try { await beginTrip(); navigate("/plan"); }
     catch (err) { setError(err.message); }
     finally { setBusy(false); }
   };

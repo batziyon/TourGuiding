@@ -1,3 +1,12 @@
+import json
+from datetime import datetime, timedelta
+from typing import List, Optional
+from fastapi import status
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:
+    genai = None
 import secrets
 import time
 from threading import Lock
@@ -323,3 +332,402 @@ def health_check():
 @app.get("/api/hello/{name}")
 def hello(name: str):
     return {"message": "hello", "name": name}
+
+GEMINI_API_KEY = os.getenv('GEMINI_API_KEY')
+PHONE_REGEX = re.compile(r'^[0-9+\-\s()]{7,20}$')
+class ProfileResponse(BaseModel):
+    full_name: str
+    email: str
+    city: Optional[str] = ""
+    phone: Optional[str] = ""
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=255)
+    email: str = Field(..., min_length=5, max_length=255)
+    city: Optional[str] = Field(default="", max_length=255)
+    phone: Optional[str] = Field(default="", max_length=30)
+
+
+class TripPreferencesInput(BaseModel):
+    interests: List[str] = Field(default_factory=list)
+    trip_type: str = "עצמאי"
+    difficulty: str = "בינוני"
+    transport: str = "רכב"
+    pace: Optional[str] = "בינוני"
+    budget: Optional[str] = "בינוני"
+    accessibility: Optional[str] = "ללא דרישות מיוחדות"
+    notes: Optional[str] = ""
+
+
+class TripPlanRequest(BaseModel):
+    destination: str = Field(..., min_length=2, max_length=150)
+    duration_value: int = Field(..., ge=1, le=30)
+    duration_unit: Literal["hours", "days"] = "days"
+    start_time: Optional[str] = "09:00"
+    use_profile_preferences: bool = True
+    preferences: Optional[TripPreferencesInput] = None
+
+
+class PlannedStop(BaseModel):
+    order: int
+    day: int
+    name: str
+    description: str
+    location_name: str
+    lat: float
+    lng: float
+    estimated_arrival: str
+    duration_minutes: int
+    category: Optional[str] = ""
+
+
+class TripPlanResponse(BaseModel):
+    destination: str
+    duration_value: int
+    duration_unit: str
+    transport: str
+    availability_warning: Optional[str] = None
+    stops: List[PlannedStop]
+
+
+def validate_profile_data(payload: ProfileUpdateRequest) -> dict:
+    full_name = payload.full_name.strip()
+    email = payload.email.strip().lower()
+    city = (payload.city or "").strip()
+    phone = (payload.phone or "").strip()
+
+    if len(full_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="השם המלא חייב להכיל לפחות 2 תווים.",
+        )
+
+    validate_email(email)
+
+    if city and len(city) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="שם העיר חייב להכיל לפחות 2 תווים.",
+        )
+
+    if phone and not PHONE_REGEX.match(phone):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="מספר הטלפון אינו תקין (יש להזין 7-20 תווים, ספרות וסימנים מותרים בלבד).",
+        )
+
+    return {
+        "full_name": full_name,
+        "email": email,
+        "city": city,
+        "phone": phone,
+    }
+
+
+def _estimate_travel_minutes(transport: str) -> int:
+    mapping = {
+        "הליכה": 20,
+        "תחבורה ציבורית": 25,
+        "אופניים": 15,
+        "רכב": 15,
+    }
+    return mapping.get(transport, 20)
+
+
+def _post_process_and_validate_stops(
+    raw_stops: list,
+    duration_value: int,
+    duration_unit: str,
+    start_time_str: str,
+    transport: str,
+) -> tuple[List[PlannedStop], Optional[str]]:
+    seen_names = set()
+    cleaned_stops: List[PlannedStop] = []
+
+    try:
+        start_hour, start_minute = map(int, (start_time_str or "09:00").split(":"))
+    except Exception:
+        start_hour, start_minute = 9, 0
+
+    travel_gap = _estimate_travel_minutes(transport)
+    current_day = 1
+    current_dt = datetime(2026, 1, 1, start_hour, start_minute)
+
+    for item in raw_stops:
+        name = str(item.get("name", "")).strip()
+        if not name:
+            continue
+        norm_name = name.lower()
+        if norm_name in seen_names:
+            continue
+        seen_names.add(norm_name)
+
+        try:
+            lat = float(item.get("lat"))
+            lng = float(item.get("lng"))
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+                continue
+        except (TypeError, ValueError):
+            continue
+
+        day = int(item.get("day") or 1)
+        if duration_unit == "hours":
+            day = 1
+        else:
+            day = max(1, min(day, duration_value))
+
+        if day > current_day:
+            current_day = day
+            current_dt = datetime(2026, 1, 1, start_hour, start_minute)
+
+        visit_duration = int(item.get("duration_minutes") or 60)
+        visit_duration = max(20, min(visit_duration, 240))
+
+        order_num = len(cleaned_stops) + 1
+        if order_num > 1 and day == current_day:
+            current_dt += timedelta(minutes=travel_gap)
+
+        cleaned_stops.append(
+            PlannedStop(
+                order=order_num,
+                day=day,
+                name=name,
+                description=str(item.get("description", "")).strip(),
+                location_name=str(item.get("location_name", name)).strip(),
+                lat=round(lat, 6),
+                lng=round(lng, 6),
+                estimated_arrival=current_dt.strftime("%H:%M"),
+                duration_minutes=visit_duration,
+                category=str(item.get("category", "")).strip(),
+            )
+        )
+        current_dt += timedelta(minutes=visit_duration)
+
+    warning = None
+    if len(cleaned_stops) < 3:
+        warning = (
+            f"נמצאו רק {len(cleaned_stops)} תחנות מתאימות העונות על ההעדפות והמגבלות ליעד זה. "
+            "ניתן להרחיב את תחומי העניין או לשנות את סוג הטיול כדי לקבל תחנות נוספות."
+        )
+
+    return cleaned_stops, warning
+
+
+
+def real_user_id(auth=Depends(authenticated)):
+    if auth[1]['demo']:
+        raise HTTPException(403, 'לא ניתן לערוך פרטים אישיים בחשבון הדגמה')
+    return auth[1]['user_id']
+
+@app.get("/api/profile", response_model=ProfileResponse)
+def get_my_profile(current_user_id: int = Depends(real_user_id)):
+    try:
+        result = (
+            supabase.table("users")
+            .select("full_name, email, city, phone")  # לא שולפים password_hash
+            .eq("id", current_user_id)
+            .single()
+            .execute()
+        )
+        data = result.data
+        if not data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="לא נמצא פרופיל עבור המשתמש המחובר.",
+            )
+
+        return ProfileResponse(
+            full_name=data.get("full_name") or "",
+            email=data.get("email") or "",
+            city=data.get("city") or "",
+            phone=data.get("phone") or "",
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="אירעה שגיאה בטעינת פרטי הפרופיל. נסו שוב.",
+        )
+
+
+# ---------------------------------------------------------
+# PATCH /api/profile - עדכון פרטי הפרופיל של המשתמש המחובר (US 13)
+# ---------------------------------------------------------
+@app.patch("/api/profile", response_model=ProfileResponse)
+def update_my_profile(
+    payload: ProfileUpdateRequest,
+    current_user_id: int = Depends(real_user_id),
+):
+    cleaned = validate_profile_data(payload)
+
+    # בדיקת כפילות אימייל מול משתמשים אחרים
+    existing_email_res = (
+        supabase.table("users")
+        .select("id")
+        .eq("email", cleaned["email"])
+        .neq("id", current_user_id)
+        .execute()
+    )
+    if existing_email_res.data:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail='כתובת הדוא"ל שהוזנה כבר רשומה למשתמש אחר במערכת.',
+        )
+
+    # עדכון השדות המותרים בלבד בטבלת users
+    try:
+        update_res = (
+            supabase.table("users")
+            .update(cleaned)
+            .eq("id", current_user_id)
+            .execute()
+        )
+        if not update_res.data:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="לא ניתן לשמור את השינויים כרגע.",
+            )
+
+        updated = update_res.data[0]
+        with sessions_lock:
+            for session in sessions.values():
+                if session['user_id'] == current_user_id:
+                    session['fullName'] = updated.get('full_name') or ''
+                    session['email'] = updated.get('email') or ''
+        return ProfileResponse(
+            full_name=updated.get("full_name") or "",
+            email=updated.get("email") or "",
+            city=updated.get("city") or "",
+            phone=updated.get("phone") or "",
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="אירעה שגיאה בשמירת פרטי הפרופיל. נסו שוב.",
+        )
+
+
+
+@app.post("/api/trips/plan", response_model=TripPlanResponse)
+def plan_trip_with_ai(
+    payload: TripPlanRequest,
+    auth=Depends(authenticated),
+):
+    destination = payload.destination.strip()
+    if len(destination) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="נא להזין יעד תקין לטיול.",
+        )
+
+    if payload.use_profile_preferences or payload.preferences is None:
+        data = load_preferences(auth[1]).model_dump()
+        data['trip_type'] = data.pop('tripType')
+        prefs = TripPreferencesInput(**data)
+    else:
+        prefs = payload.preferences
+
+    if not genai or not GEMINI_API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="שירות ה-AI אינו זמין כרגע (חסר מפתח GEMINI_API_KEY בשרת).",
+        )
+
+    duration_label = (
+        f"{payload.duration_value} שעות"
+        if payload.duration_unit == "hours"
+        else f"{payload.duration_value} ימים"
+    )
+    interests_text = ", ".join(prefs.interests) if prefs.interests else "כללי"
+
+    prompt = f"""
+אתה מתכנן טיולים מקצועי. צור מסלול טיול מובנה בעברית בהתאם לנתונים הבאים:
+- יעד: {destination}
+- משך הטיול: {duration_label}
+- שעת התחלה מועדפת: {payload.start_time or "09:00"}
+- תחומי עניין: {interests_text}
+- סוג הטיול: {prefs.trip_type}
+- רמת קושי: {prefs.difficulty}
+- אמצעי תחבורה: {prefs.transport}
+- קצב ותקציב: {prefs.pace}, {prefs.budget}
+- נגישות והערות: {prefs.accessibility} {prefs.notes}
+
+דרישות חובה:
+1. החזר לפחות 3 תחנות אמיתיות ומתאימות ליעד (אם קיימות מספיק אפשרויות).
+2. אל תחזיר תחנות כפולות.
+3. לכל תחנה חובה לספק קואורדינטות גיאוגרפיות אמיתיות ומדויקות (lat, lng) להצגה על גבי מפה.
+4. סדר את התחנות בסדר גיאוגרפי והגיוני לביקור.
+
+החזר JSON בלבד במבנה הבא (ללא טקסט מסביב):
+{{
+  "stops": [
+    {{
+      "day": 1,
+      "name": "שם התחנה",
+      "description": "תיאור קצר של הפעילות",
+      "location_name": "כתובת או אזור",
+      "lat": 31.7767,
+      "lng": 35.2345,
+      "duration_minutes": 60,
+      "category": "תרבות / טבע / אוכל"
+    }}
+  ]
+}}
+"""
+
+    raw_stops = None
+    for attempt in range(3):  # עד 3 ניסיונות אוטומטיים
+        try:
+            client = genai.Client(api_key=GEMINI_API_KEY)
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.4,
+                ),
+            )
+            raw_text = (response.text or "").strip()
+            if raw_text.startswith("```"):
+                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text).strip()
+            parsed = json.loads(raw_text)
+            raw_stops = parsed.get("stops", [])
+            break
+        except Exception as e:
+            print(f"GEMINI ATTEMPT {attempt + 1} ERROR: {e}")
+            if attempt < 2:
+                time.sleep(1.0 * (attempt + 1))
+            if attempt < 2:
+                time.sleep(0.5)
+
+    if raw_stops is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="אירעה שגיאה בתקשורת עם מודל ה-AI ביצירת המסלול. אנא נסו שוב.",
+        )
+
+    stops, warning = _post_process_and_validate_stops(
+        raw_stops=raw_stops,
+        duration_value=payload.duration_value,
+        duration_unit=payload.duration_unit,
+        start_time_str=payload.start_time or "09:00",
+        transport=prefs.transport,
+    )
+
+    return TripPlanResponse(
+        destination=destination,
+        duration_value=payload.duration_value,
+        duration_unit=payload.duration_unit,
+        transport=prefs.transport,
+        availability_warning=warning,
+        stops=stops,
+    )
+    
+
+# ---------------------------------------------------------
+# בדיקת תקינות השרת
+# ---------------------------------------------------------

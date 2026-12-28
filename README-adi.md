@@ -38,3 +38,6 @@ Orange styling, login, two isolated demo profiles, profile identity, editable in
 - TripPlanner currently fetches profile preferences independently; integrate the tripDraft snapshot and keep temporary changes separate from saved profile preferences.
 - Shared database schema was inspected read-only: integer users.id and user_preferences.user_id, unique user_id, and all fields required by this branch are present. Manual login and preference persistence across logout/login were reported successful. No schema migration was applied during this review.
 - Resolve overlapping Home, Login, Profile, server/main.py and requirements.txt changes on an integration branch and rerun frontend/backend tests before merging. No merge performed.
+
+## Integration candidate
+Main planner and personal details incorporated; opaque session authentication retained (restart requires login). Planner uses a trip preference snapshot. Personal details remain a separate screen. Integration tests pending; do not merge until reviewed. Earlier read-only schema inspection statement is not independently verified in this review.
