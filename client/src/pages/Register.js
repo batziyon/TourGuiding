@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { api, saveSession } from "../auth";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -9,7 +10,9 @@ export default function Register() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
 
-  const handleRegister = (e) => {
+  const [loading, setLoading] = useState(false);
+  const handleRegister = async (e) => {
+    setError("");
     e.preventDefault();
 
     if (!fullName.trim() || !email.trim() || !password) {
@@ -27,12 +30,15 @@ export default function Register() {
       return;
     }
 
-    sessionStorage.setItem("user", JSON.stringify({
-      fullName,
-      email
-    }));
-
-    navigate("/preferences");
+    setLoading(true);
+    try {
+      await api("/register", { method:"POST", authenticated:false,
+        body:JSON.stringify({full_name:fullName.trim(),email:email.trim().toLowerCase(),password}) });
+      saveSession(await api("/login", { method:"POST", authenticated:false,
+        body:JSON.stringify({email:email.trim().toLowerCase(),password}) }));
+      navigate("/preferences");
+    } catch(err) { setError(err.message); }
+    finally { setLoading(false); }
   };
 
   return (
@@ -66,7 +72,7 @@ export default function Register() {
 
         {error && <p style={{ color: "red" }}>{error}</p>}
 
-        <button style={styles.button}>הרשמה</button>
+        <button style={styles.button} disabled={loading}>{loading ? "נרשם..." : "הרשמה"}</button>
 
         <p>
           כבר רשומים?

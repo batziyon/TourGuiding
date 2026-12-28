@@ -1,430 +1,64 @@
-import React, { useEffect, useState, useCallback } from "react";
-import { Link } from "react-router-dom";
+import React, { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { api, clearSession } from "../auth";
+import "./account.css";
 
-const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8000";
-const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
+const interests = [["היסטוריה","היסטוריה"],["ארכיאולוגיה","ארכיאולוגיה"],["אוכל","קולינריה"],["תרבות","אמנות ותרבות"],["טבע ונופים","טבע ונופים"],["נקודות תצפית","נקודות תצפית"],["קניות","קניות ושופינג"],["משפחות וילדים","משפחות וילדים"],["חיי לילה וברים","חיי לילה וברים"],["אטרקציות","אטרקציות"]];
+const options = {
+  pace:[["רגוע","רגוע ואיטי"],["בינוני","מאוזן"],["אינטנסיבי","אינטנסיבי ומהיר"]],
+  difficulty:[["קל","קל"],["בינוני","בינוני"],["קשה","מאתגר"]],
+  transport:[["הליכה","הליכה רגלית"],["תחבורה ציבורית","תחבורה ציבורית"],["רכב","רכב שכור"],["אופניים","אופניים וקורקינט"]]
+};
 
 export default function Profile() {
-  // פרטי הפרופיל (US 13)
-  const [originalProfile, setOriginalProfile] = useState({
-    full_name: "",
-    email: "",
-    city: "",
-    phone: ""
-  });
-  const [formData, setFormData] = useState({
-    full_name: "",
-    email: "",
-    city: "",
-    phone: ""
-  });
-
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSaving, setIsSaving] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const [validationError, setValidationError] = useState("");
-  const [saveError, setSaveError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
-
-  // העדפות טיול קיימות (נשמרות כפי שהן במערכת שלכן)
-  const [preferences, setPreferences] = useState(
-    JSON.parse(sessionStorage.getItem("preferences") || "{}")
-  );
-
-  const getToken = () =>
-    sessionStorage.getItem("token") || localStorage.getItem("token") || "";
-
-  const loadProfile = useCallback(async () => {
-    setIsLoading(true);
-    setLoadError("");
-    setSuccessMessage("");
-    setSaveError("");
-
-    const token = getToken();
-    if (!token) {
-      setIsLoading(false);
-      setLoadError("לא נמצא חיבור פעיל. אנא התחברי מחדש כדי לצפות בפרופיל.");
-      return;
-    }
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/profile`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || "לא ניתן לטעון את פרטי הפרופיל.");
-      }
-
-      const data = await response.json();
-      const loaded = {
-        full_name: data.full_name || "",
-        email: data.email || "",
-        city: data.city || "",
-        phone: data.phone || ""
-      };
-
-      setOriginalProfile(loaded);
-      setFormData(loaded);
-
-      // סנכרון user ב-sessionStorage
-      const currentUser = JSON.parse(sessionStorage.getItem("user") || "{}");
-      sessionStorage.setItem(
-        "user",
-        JSON.stringify({
-          ...currentUser,
-          fullName: loaded.full_name,
-          email: loaded.email
-        })
-      );
-    } catch (err) {
-      setLoadError(err.message || "אירעה שגיאה בטעינת פרטי הפרופיל.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadProfile();
-  }, [loadProfile]);
-
-  const handleFieldChange = (field, value) => {
-    setFormData((prev) => ({ ...prev, [field]: value }));
-    setValidationError("");
-    setSaveError("");
-    setSuccessMessage("");
+  const navigate = useNavigate();
+  const [user,setUser] = useState(null);
+  const [preferences,setPreferences] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const [message,setMessage] = useState("");
+  useEffect(()=>{Promise.all([api("/me"),api("/preferences")]).then(([u,p])=>{setUser(u);setPreferences(p);}).catch(e=>setError(e.message));},[]);
+  const update=(field,value)=>{setPreferences(prev=>({...prev,[field]:value}));setMessage("");setError("");};
+  const toggle = value => {
+    const selected=preferences.interests.includes(value);
+    if (!selected && preferences.interests.length>=5) { setError("ניתן לבחור עד חמישה תחומי עניין"); return; }
+    update("interests",selected?preferences.interests.filter(i=>i!==value):[...preferences.interests,value]);
   };
-
-  const validateForm = () => {
-    const fullName = formData.full_name.trim();
-    const email = formData.email.trim();
-    const city = formData.city.trim();
-    const phone = formData.phone.trim();
-
-    if (fullName.length < 2) {
-      return "השם המלא חייב להכיל לפחות 2 תווים.";
-    }
-    if (!EMAIL_REGEX.test(email)) {
-      return 'כתובת הדוא"ל אינה תקינה.';
-    }
-    if (city && city.length < 2) {
-      return "שם העיר חייב להכיל לפחות 2 תווים.";
-    }
-    if (phone && !PHONE_REGEX.test(phone)) {
-      return "מספר הטלפון אינו תקין (יש להזין 7-20 תווים מותרים בלבד).";
-    }
-    return "";
+  const save=async e=>{
+    e.preventDefault();setBusy(true);setError("");setMessage("");
+    try {setPreferences(await api("/preferences",{method:"PUT",body:JSON.stringify(preferences)}));setMessage(user.demo?"ההעדפות נשמרו להדגמה הנוכחית":"השינויים בפרופיל נשמרו בהצלחה");}
+    catch(e){setError(e.message);}finally{setBusy(false);}
   };
-
-  const saveProfile = async () => {
-    if (isSaving) return;
-
-    setValidationError("");
-    setSaveError("");
-    setSuccessMessage("");
-
-    const errorMsg = validateForm();
-    if (errorMsg) {
-      setValidationError(errorMsg);
-      return;
-    }
-
-    const token = getToken();
-    if (!token) {
-      setSaveError("פג תוקף ההתחברות. יש להתחבר מחדש.");
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/profile`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          full_name: formData.full_name.trim(),
-          email: formData.email.trim(),
-          city: formData.city.trim(),
-          phone: formData.phone.trim()
-        })
-      });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.detail || "שמירת הפרטים נכשלה.");
-      }
-
-      const updated = await response.json();
-      const saved = {
-        full_name: updated.full_name || "",
-        email: updated.email || "",
-        city: updated.city || "",
-        phone: updated.phone || ""
-      };
-
-      setOriginalProfile(saved);
-      setFormData(saved);
-
-      const currentUser = JSON.parse(sessionStorage.getItem("user") || "{}");
-      sessionStorage.setItem(
-        "user",
-        JSON.stringify({
-          ...currentUser,
-          fullName: saved.full_name,
-          email: saved.email
-        })
-      );
-
-      setSuccessMessage("פרטי הפרופיל נשמרו בהצלחה!");
-    } catch (err) {
-      // הטיוטה ב-formData נשמרת כדי שהמשתמש יוכל לתקן
-      setSaveError(err.message || "אירעה שגיאה בשמירת הפרופיל.");
-    } finally {
-      setIsSaving(false);
-    }
+  const logout=async()=>{
+    setBusy(true);setError("");
+    try{await api("/logout",{method:"POST"});clearSession();navigate("/login",{replace:true});}
+    catch(e){setError(e.message);}finally{setBusy(false);}
   };
-
-  const cancelProfileChanges = () => {
-    setFormData(originalProfile);
-    setValidationError("");
-    setSaveError("");
-    setSuccessMessage("");
-  };
-
-  const hasProfileChanges =
-    formData.full_name !== originalProfile.full_name ||
-    formData.email !== originalProfile.email ||
-    formData.city !== originalProfile.city ||
-    formData.phone !== originalProfile.phone;
-
-  const updatePreference = (field, value) => {
-    setPreferences((prev) => ({
-      ...prev,
-      [field]: value
-    }));
-  };
-
-  const savePreferences = () => {
-    sessionStorage.setItem("preferences", JSON.stringify(preferences));
-    alert("ההעדפות נשמרו בהצלחה");
-  };
-
-  return (
-    <div style={styles.page}>
-      <div style={styles.card}>
-        <h1>הפרופיל האישי שלי</h1>
-
-        {isLoading ? (
-          <p style={{ textAlign: "center" }}>טוען פרטי פרופיל...</p>
-        ) : loadError ? (
-          <div>
-            <div style={{ ...styles.alert, ...styles.error }}>{loadError}</div>
-            <button style={styles.button} onClick={loadProfile}>
-              נסה לטעון שוב
-            </button>
-          </div>
-        ) : (
-          <div>
-            {validationError && (
-              <div style={{ ...styles.alert, ...styles.error }}>
-                {validationError}
-              </div>
-            )}
-            {saveError && (
-              <div style={{ ...styles.alert, ...styles.error }}>
-                {saveError}
-              </div>
-            )}
-            {successMessage && (
-              <div style={{ ...styles.alert, ...styles.success }}>
-                {successMessage}
-              </div>
-            )}
-
-            <label>שם מלא</label>
-            <input
-              type="text"
-              style={styles.input}
-              value={formData.full_name}
-              onChange={(e) => handleFieldChange("full_name", e.target.value)}
-              disabled={isSaving}
-            />
-
-            <label>אימייל</label>
-            <input
-            type="email"
-            style={{ ...styles.input, textAlign: "left" }}
-            dir="ltr"
-            value={formData.email}
-            onChange={(e) => handleFieldChange("email", e.target.value)}
-            disabled={isSaving}
-          />
-
-            <label>עיר מגורים</label>
-            <input
-              type="text"
-              style={styles.input}
-              value={formData.city}
-              onChange={(e) => handleFieldChange("city", e.target.value)}
-              placeholder="לדוגמה: ירושלים"
-              disabled={isSaving}
-            />
-
-            <label>מספר טלפון</label>
-            <input
-            type="tel"
-            style={{ ...styles.input, textAlign: "left" }}
-            dir="ltr"
-            value={formData.phone}
-            onChange={(e) => handleFieldChange("phone", e.target.value)}
-            placeholder="לדוגמה: 050-1234567"
-            disabled={isSaving}
-          />
-
-            <div style={styles.buttonRow}>
-              <button
-                style={{
-                  ...styles.button,
-                  opacity: isSaving || !hasProfileChanges ? 0.6 : 1
-                }}
-                onClick={saveProfile}
-                disabled={isSaving || !hasProfileChanges}
-              >
-                {isSaving ? "שומר..." : "שמירת פרטים"}
-              </button>
-
-              <button
-                style={{
-                  ...styles.cancelButton,
-                  opacity: isSaving || !hasProfileChanges ? 0.6 : 1
-                }}
-                onClick={cancelProfileChanges}
-                disabled={isSaving || !hasProfileChanges}
-              >
-                ביטול
-              </button>
-            </div>
-          </div>
-        )}
-
-        <hr style={styles.divider} />
-
-        <h3>העדפות הטיול שלי</h3>
-
-        <label>קצב הטיול</label>
-        <select
-          style={styles.input}
-          value={preferences.pace || "בינוני"}
-          onChange={(e) => updatePreference("pace", e.target.value)}
-        >
-          <option>רגוע</option>
-          <option>בינוני</option>
-          <option>אינטנסיבי</option>
-        </select>
-
-        <label>תקציב</label>
-        <select
-          style={styles.input}
-          value={preferences.budget || "בינוני"}
-          onChange={(e) => updatePreference("budget", e.target.value)}
-        >
-          <option>נמוך</option>
-          <option>בינוני</option>
-          <option>גבוה</option>
-        </select>
-
-        <button style={styles.button} onClick={savePreferences}>
-          שמירת העדפות
-        </button>
-
-        <p style={{ marginTop: "20px", textAlign: "center" }}>
-          <Link to="/home">חזרה למסך הבית</Link>
-        </p>
-      </div>
-    </div>
-  );
+  const radios=(field,label)=> <fieldset className="tg-section"><legend>{label}</legend>{options[field].map(([value,name])=><label key={value} className="tg-choice"><span>{name}</span><input type="radio" name={field} checked={preferences[field]===value} onChange={()=>update(field,value)} /></label>)}</fieldset>;
+  return <main className="tg-account" dir="rtl"><div className="tg-profile">
+    <header className="tg-brand"><span className="tg-brand-icon" aria-hidden="true">⌖</span> TourGuiding</header>
+    {error && <p role="alert" className="tg-error">{error}</p>}
+    {!preferences&&!error&&<p role="status">טוען פרופיל...</p>}
+    {user&&preferences&&<>
+      <section className="tg-card tg-split">
+        <div className="tg-identity"><div className="tg-avatar" aria-hidden="true">{(user.fullName||"א").trim().slice(0,2)}</div><div><p className="tg-muted">פרופיל משתמש והעדפות קבועות</p><h1>{user.fullName}</h1>{user.email&&<p dir="ltr">{user.email}</p>}{user.createdAt&&<p className="tg-muted">חבר ב־TourGuiding מאז {new Date(user.createdAt).toLocaleDateString("he-IL",{year:"numeric",month:"long"})}</p>}</div></div>
+        <button className="tg-choice" type="button" onClick={logout} disabled={busy}>התנתק ↗</button>
+      </section>
+      {!user.demo && <Link to="/personal-details">עריכת פרטים אישיים</Link>}
+      <aside className="tg-info"><strong>הפרדה מוחלטת בין העדפות קבועות לשינויים בטיול בודד</strong><div>העדפות הפרופיל משמשות ברירת מחדל לתכנון טיולים חדשים. שינוי הגדרות בטיול פעיל נשמר עבור הטיול הנוכחי בלבד, ואינו משנה את הפרופיל הקבוע.</div></aside>
+      <form className="tg-card" onSubmit={save}>
+        <div className="tg-split"><h2>העדפות הפרופיל הקבועות שלך</h2><button className="tg-primary" type="submit" disabled={busy}>{busy?"שומר...":"שמור שינויים בפרופיל"}</button></div>
+        <fieldset disabled={busy} className="tg-section"><legend>תחומי עניין קבועים (עד 5)</legend><div className="tg-grid3 tg-interests">{interests.map(([value,label])=><button key={value} type="button" aria-pressed={preferences.interests.includes(value)} className={"tg-choice"+(preferences.interests.includes(value)?" selected":"")} onClick={()=>toggle(value)}>{label}{preferences.interests.includes(value)&&<span aria-hidden="true">✓</span>}</button>)}</div>
+          <div className="tg-grid2">{radios("pace","קצב טיול קבוע")}{radios("difficulty","רמת כושר וקושי מועדפת")}</div>
+          <fieldset className="tg-section"><legend>אמצעי תחבורה ראשי מועדף</legend><div className="tg-grid3">{options.transport.map(([value,label])=><button type="button" key={value} aria-pressed={preferences.transport===value} className={"tg-choice transport"+(preferences.transport===value?" selected":"")} onClick={()=>update("transport",value)}>{label}</button>)}</div></fieldset>
+          <div className="tg-grid3">{Object.entries({tripType:["סוג טיול","עצמאי","זוגי","משפחתי","קבוצתי"],budget:["תקציב","נמוך","בינוני","גבוה"],accessibility:["נגישות","ללא דרישות מיוחדות","נגישות לכיסאות גלגלים","מסלולים קלים"]}).map(([field,[label,...values]])=><label key={field}>{label}<select className="tg-input" value={preferences[field]} onChange={e=>update(field,e.target.value)}>{values.map(v=><option key={v}>{v}</option>)}</select></label>)}</div>
+          <label htmlFor="notes">הערות אישיות למדריך ה־AI</label><textarea id="notes" className="tg-input" rows={3} maxLength={1000} value={preferences.notes||""} onChange={e=>update("notes",e.target.value)} placeholder="למשל: אני אוהב סיפורים היסטוריים ובתי קפה מקומיים." />
+        </fieldset>
+        {message&&<p className="tg-status" role="status">{message}</p>}
+        <button type="submit" className="tg-primary" disabled={busy}>{busy?"שומר...":"שמור שינויים בפרופיל"}</button>
+      </form>
+      <section className="tg-card"><h2>המסלולים השמורים שלך</h2><p className="tg-muted">תצוגת המסלולים השמורים תופיע לאחר חיבור מודול המסלולים של הצוות.</p></section>
+      <nav className="tg-profile-nav" aria-label="ניווט"><Link to="/home">בית</Link><span aria-current="page">פרופיל</span></nav>
+    </>}
+  </div></main>;
 }
-
-const styles = {
-  page: {
-    minHeight: "100vh",
-    background: "#f4f7fb",
-    display: "flex",
-    justifyContent: "center",
-    alignItems: "center",
-    direction: "rtl",
-    fontFamily: "Arial",
-    padding: "20px"
-  },
-  card: {
-    background: "white",
-    width: "420px",
-    maxWidth: "95%",
-    padding: "35px",
-    borderRadius: "15px",
-    boxShadow: "0 4px 20px #0001"
-  },
-  input: {
-    width: "100%",
-    boxSizing: "border-box",
-    padding: "12px",
-    margin: "8px 0 16px",
-    border: "1px solid #ddd",
-    borderRadius: "7px",
-    textAlign: "right"
-  },
-  buttonRow: {
-    display: "flex",
-    gap: "10px",
-    marginTop: "6px"
-  },
-  button: {
-    flex: 1,
-    width: "100%",
-    padding: "13px",
-    background: "#2563eb",
-    color: "white",
-    border: "none",
-    borderRadius: "7px",
-    cursor: "pointer",
-    fontWeight: "bold"
-  },
-  cancelButton: {
-    flex: 1,
-    padding: "13px",
-    background: "#e5e7eb",
-    color: "#374151",
-    border: "none",
-    borderRadius: "7px",
-    cursor: "pointer",
-    fontWeight: "bold"
-  },
-  alert: {
-    padding: "10px 12px",
-    borderRadius: "7px",
-    marginBottom: "14px",
-    fontSize: "14px"
-  },
-  error: {
-    background: "#fef2f2",
-    color: "#b91c1c",
-    border: "1px solid #fecaca"
-  },
-  success: {
-    background: "#f0fdf4",
-    color: "#15803d",
-    border: "1px solid #bbf7d0"
-  },
-  divider: {
-    margin: "28px 0 20px",
-    border: "none",
-    borderTop: "1px solid #eee"
-  }
-};

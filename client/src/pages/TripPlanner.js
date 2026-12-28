@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { api, clearSession, getUser } from "../auth";
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8000";
 
@@ -37,28 +38,31 @@ export default function TripPlanner() {
   });
 
   const [isLoading, setIsLoading] = useState(false);
+  const [preferencesReady, setPreferencesReady] = useState(false);
   const [error, setError] = useState("");
   const [planResult, setPlanResult] = useState(null);
   const [selectedStopOrder, setSelectedStopOrder] = useState(null);
 
   const getToken = () =>
-    sessionStorage.getItem("token") || localStorage.getItem("token") || "";
+    getUser()?.token || "";
 
   useEffect(() => {
     const fetchPreferences = async () => {
       const token = getToken();
-      if (!token) return;
+      if (!token) { clearSession(); window.location.replace("/login"); return; }
       try {
-        const res = await fetch(`${API_BASE_URL}/api/preferences`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          setProfilePrefs(data);
-          setTempPrefs(data);
+        const data = await api("/preferences");
+        {
+          let draft;
+          try { draft = JSON.parse(sessionStorage.getItem("tripDraft") || "null"); } catch {}
+          const prefs = draft?.preferences || data;
+          const normalized = {...prefs, trip_type: prefs.tripType || prefs.trip_type || "עצמאי"};
+          setProfilePrefs(normalized);
+          setTempPrefs(normalized);
+          setPreferencesReady(true);
         }
-      } catch {
-        // במקרה של כשל טעינה נשאר עם ברירת מחדל
+      } catch (err) {
+        setError(err.message);
       }
     };
     fetchPreferences();
@@ -77,6 +81,7 @@ export default function TripPlanner() {
   };
     const handlePlanTrip = async (e) => {
     if (e) e.preventDefault();
+    if (!preferencesReady) { setError("יש לטעון את העדפות המשתמש לפני תכנון הטיול."); return; }
     setError("");
     setPlanResult(null);         // מוחק מיד את המסלול הקודם
     setSelectedStopOrder(null);
@@ -112,15 +117,15 @@ export default function TripPlanner() {
           duration_value: Number(durationValue),
           duration_unit: durationUnit,
           start_time: startTime,
-          use_profile_preferences: useProfilePrefs,
-          preferences: useProfilePrefs ? null : tempPrefs,
+          use_profile_preferences: false,
+          preferences: useProfilePrefs ? profilePrefs : tempPrefs,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
-        sessionStorage.removeItem("token");
-        localStorage.removeItem("token");
+        clearSession();
+        window.location.replace("/login");
         throw new Error("פג תוקף ההתחברות (השרת הופעל מחדש). נא להתחבר שוב.");
       }
       if (!res.ok) {
@@ -326,7 +331,7 @@ export default function TripPlanner() {
             </div>
           )}
 
-          <button style={styles.button} disabled={isLoading}>
+          <button style={styles.button} disabled={isLoading || !preferencesReady}>
             {isLoading ? "בונה עבורך מסלול חכם..." : "צור מסלול טיול"}
           </button>
         </form>
