@@ -22,7 +22,8 @@ Scope: Adi's feature/adi-stories-3-16; no edits to other team branches.
 - Frontend: `node client/tests/auth.test.mjs` — all three groups PASS (snapshot/session, auth rejection/redirect, legacy token clearing and failed save).
 - `python -m compileall -q server` — PASS.
 - Integration: personal-details GET/PATCH, identity refresh, duplicate email rejection, user isolation and logout protection pass in API tests. Planner only submits after preferences loaded. Main's personal details and planner code reviewed; unified opaque session chosen on this branch to retain logout revocation (server restart causes re-login); team must review tradeoff vs main's JWT design.
-- Prior local live checks reported by Adi are documented in README-adi.md; this follow-up did not independently run live Supabase/Gemini or a full browser build.
+- Frontend production build: `npm install --no-audit --no-fund` then `npm run build` — compiled successfully (React production bundle). No generated build files or dependency lockfile committed.
+- Prior local live checks reported by Adi are documented in README-adi.md; this follow-up did not independently run live Supabase/Gemini or end-to-end browser checks.
 - Password reset: deferred by request; not in the previously inspected US3 acceptance criteria. The prototype's button explicitly reports unavailability. Do not mark as implemented.
 - US10/38 branches and feature/batziyon remain unmerged, not changed. Shared preferences API contract tested, but full integration with their unmerged UI requires team review.
 
