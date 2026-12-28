@@ -13,11 +13,11 @@ from threading import Lock
 import os
 import re
 import bcrypt
-from typing import Literal
+from typing import Literal, get_args
 
 from fastapi import FastAPI, HTTPException, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
@@ -275,7 +275,29 @@ def load_preferences(session):
         return Preferences()
     data = dict(result.data[0])
     data["tripType"] = data.pop("trip_type", "עצמאי")
-    return Preferences.model_validate({key: value for key, value in data.items() if value is not None})
+    data = {key: value for key, value in data.items() if value is not None}
+    try:
+        return Preferences.model_validate(data)
+    except ValidationError:
+        # Older onboarding accepted arbitrary strings. Make legacy rows readable
+        # without changing the database or weakening validation of new writes.
+        defaults = Preferences().model_dump()
+        cleaned = dict(data)
+        allowed_interests = set(get_args(get_args(Preferences.model_fields["interests"].annotation)[0]))
+        raw_interests = data.get("interests", [])
+        cleaned["interests"] = list(dict.fromkeys(
+            value for value in raw_interests
+            if isinstance(value, str) and value in allowed_interests
+        ))[:5] if isinstance(raw_interests, list) else []
+        for field in ("tripType", "difficulty", "transport", "pace", "budget", "accessibility"):
+            allowed = get_args(Preferences.model_fields[field].annotation)
+            value = data.get(field, defaults[field])
+            if isinstance(value, str):
+                value = value.strip()
+            cleaned[field] = value if value in allowed else defaults[field]
+        notes = data.get("notes", "")
+        cleaned["notes"] = notes[:1000] if isinstance(notes, str) else ""
+        return Preferences.model_validate(cleaned)
 
 
 def store_preferences(preferences, auth):

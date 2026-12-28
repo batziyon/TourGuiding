@@ -80,6 +80,30 @@ class AuthPreferencesTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         return {"Authorization": "Bearer " + result.json()["token"]}
 
+    def test_legacy_preferences_read_does_not_modify_database(self):
+        auth = self.login()
+        valid = {"user_id": 1, "interests": ["אוכל", "legacy-unknown"], "trip_type": "משפחתי",
+                 "difficulty": "קל", "transport": "תחבורה ציבורית",
+                 "pace": "קל", "budget": "גבוה", "accessibility": "ללא דרישות ",
+                 "notes": "Existing note"}
+        self.preferences_rows.append(deepcopy(valid))
+        for path in ("/api/preferences", "/api/users/me/preferences"):
+            response = self.client.get(path, headers=auth)
+            self.assertEqual(response.status_code, 200)
+            result = response.json()
+            self.assertEqual(result["interests"], ["אוכל"])
+            self.assertEqual(result["pace"], "בינוני")
+            self.assertEqual(result["accessibility"], "ללא דרישות מיוחדות")
+            self.assertEqual(result["tripType"], "משפחתי")
+            self.assertEqual(result["transport"], "תחבורה ציבורית")
+            self.assertEqual(result["notes"], "Existing note")
+        self.assertEqual(self.preferences_rows, [valid])
+        self.assertEqual(self.client.put("/api/preferences", headers=auth,
+            json={"pace": "קל"}).status_code, 422)
+        saved = self.client.put("/api/preferences", headers=auth, json=result)
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.get("/api/preferences", headers=auth).json(), result)
+
     def test_bad_password_and_missing_token(self):
         self.assertEqual(self.client.post("/api/login", json={"email": "one@example.com", "password": "wrong"}).status_code, 401)
         self.assertEqual(self.client.get("/api/preferences").status_code, 401)
@@ -118,6 +142,36 @@ class AuthPreferencesTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/preferences", headers=auth).json(), saved)
         self.assertEqual(default_result.json()["transport"], "תחבורה ציבורית")
 
+
+    def test_planner_retries_transient_failure(self):
+        auth = self.login()
+        stops = [{"name": f"Retry stop {i}", "lat": 31.7+i/100,
+                  "lng": 35.2, "duration_minutes": 30} for i in range(3)]
+        generator = Mock(side_effect=[RuntimeError("fixture temporary service error"),
+                                     SimpleNamespace(text=json.dumps({"stops": stops}))])
+        fake_genai = SimpleNamespace(Client=lambda **kwargs: SimpleNamespace(
+            models=SimpleNamespace(generate_content=generator)))
+        with patch.object(main, "genai", fake_genai), patch.object(main, "types",
+                SimpleNamespace(GenerateContentConfig=lambda **kwargs: kwargs), create=True), \
+                patch.object(main, "GEMINI_API_KEY", "fixture"), patch.object(main.time, "sleep"):
+            response = self.client.post("/api/trips/plan", headers=auth,
+                                       json={"destination": "Jerusalem", "duration_value": 1})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["stops"]), 3)
+        self.assertEqual(generator.call_count, 2)
+
+    def test_planner_retries_are_bounded_and_return_error(self):
+        auth = self.login()
+        generator = Mock(side_effect=RuntimeError("fixture temporary service error"))
+        fake_genai = SimpleNamespace(Client=lambda **kwargs: SimpleNamespace(
+            models=SimpleNamespace(generate_content=generator)))
+        with patch.object(main, "genai", fake_genai), patch.object(main, "types",
+                SimpleNamespace(GenerateContentConfig=lambda **kwargs: kwargs), create=True), \
+                patch.object(main, "GEMINI_API_KEY", "fixture"), patch.object(main.time, "sleep"):
+            response = self.client.post("/api/trips/plan", headers=auth,
+                                       json={"destination": "Jerusalem", "duration_value": 1})
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(generator.call_count, 3)
 
     def test_integrated_personal_details_preserve_identity_and_preferences(self):
         auth = self.login()

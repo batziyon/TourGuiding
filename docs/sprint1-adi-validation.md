@@ -35,3 +35,16 @@ Scope: Adi's feature/adi-stories-3-16; no edits to other team branches.
 - Keep stories Active until team acceptance and review; PR 3 must remain open until approved.
 - Verify Sprint1 use case + activities in the existing Wiki page "UML sprint planning"; see companion UML source. Keep team approval and date accurate.
 - Check required Azure queries, dashboards/graphs, and submission rubric through stage E after access is restored.
+
+## Merge readiness follow-up — 29 December 2026
+
+Validation was repeated from the GitHub PR #3 head and its compatibility fix:
+- Backend: 14/14 isolated tests, including legacy preference compatibility, account isolation, authenticated profile editing, trip snapshots and bounded AI retry/error behavior.
+- Frontend: three authentication/snapshot test groups passed; production React build and Python compilation passed.
+- HTTP integration: 10/10 scenarios passed using the actual FastAPI endpoints with isolated test DB and deterministic Gemini fixture.
+- Browser integration: 10/10 Playwright scenarios passed on the production bundle, including demo login, logout/back navigation, persistence, isolation and temporary preferences.
+- Additional local fixture checks: registration to protected onboarding, initial preferences appearing in US16, US13 profile updates preserving preferences and duplicate registration rejection passed.
+- Read-only live Supabase schema check: required tables, columns, user IDs, unique indexes and RLS flags present. A legacy preference record contained incompatible categorical values. The read path now normalizes old values using valid defaults/choices only when validation fails; new writes remain strictly validated. A regression test confirms the database record is not changed on read.
+- The team representative confirmed approval of the merge and of opaque sessions (logout revocation; server restart requires new login). This is user-reported team approval, not a GitHub peer review.
+
+Limits: isolated tests use synthetic accounts and mock database/AI responses. The actual live Gemini service and live application writes were not tested in this run. No database changes were made. Separate branches for US10, US38 and the saved-route module require their own review and merge; this PR does not merge those branches or close their stories. Azure DevOps status must be reconciled by the team.
