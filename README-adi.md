@@ -41,3 +41,9 @@ Orange styling, login, two isolated demo profiles, profile identity, editable in
 
 ## Integration candidate
 Main planner and personal details incorporated; opaque session authentication retained (restart requires login). Planner uses a trip preference snapshot. Personal details remain a separate screen. Integration tests pending; do not merge until reviewed. Earlier read-only schema inspection statement is not independently verified in this review.
+
+## Integrated local verification – 2026-12-28
+- Backend: 8 tests passed in 6.754 seconds in an isolated Docker container; frontend authentication tests passed in Node 22 (reported by Adi).
+- Docker Compose rebuilt and started. After configuring GEMINI_API_KEY locally in the ignored .env and recreating the server, the planner generated a one-day Jerusalem itinerary using saved preferences. Screenshots show three stops, arrival times, descriptions and a map with the selected stop.
+- Adi reported that the saved public-transport preference remained unchanged after the temporary trip preference check, and that browser Back after logout returned to login.
+- These results supersede the earlier pending local integration test status. Keep GEMINI_API_KEY server-side and never commit it. Production readiness, independent live schema verification, exact acceptance criteria (including password reset if required), and team review remain outstanding. No main merge or database migration performed.
