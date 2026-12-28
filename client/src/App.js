@@ -6,6 +6,7 @@ import Register from "./pages/Register";
 import InitialPreferences from "./pages/InitialPreferences";
 import Home from "./pages/Home";
 import Profile from "./pages/Profile";
+import TripPlanner from "./pages/TripPlanner";
 
 function App() {
   return (
@@ -16,6 +17,7 @@ function App() {
       <Route path="/preferences" element={<InitialPreferences />} />
       <Route path="/home" element={<Home />} />
       <Route path="/profile" element={<Profile />} />
+      <Route path="/plan" element={<TripPlanner />} />
     </Routes>
   );
 }
