@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import time
@@ -23,6 +24,12 @@ except ImportError:
 # טעינת משתני סביבה
 load_dotenv()
 
+# הגדרת logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+
 app = FastAPI()
 
 # הרשאת תקשורת עם React
@@ -38,7 +45,12 @@ app.add_middleware(
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_key = os.getenv("SUPABASE_KEY")
 
-supabase: Client = create_client(supabase_url, supabase_key)
+try:
+    supabase: Client = create_client(supabase_url, supabase_key)
+    logging.info("✅ Supabase client initialized successfully")
+except Exception as e:
+    logging.error(f"❌ CRITICAL: Supabase client initialization failed: {e}", exc_info=True)
+    raise
 
 # מפתח Gemini עבור US 24 (חסר = ה-endpoint מחזיר 503 מוסבר)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -63,6 +75,198 @@ ALLOWED_INTERESTS = {"טבע ונופים", "היסטוריה", "תרבות", "�
 ALLOWED_TRANSPORTS = {"רכב", "תחבורה ציבורית", "הליכה", "אופניים"}
 ALLOWED_BUDGETS = {"נמוך", "בינוני", "גבוה"}
 ALLOWED_ACCESSIBILITY = {"ללא דרישות מיוחדות", "נגישות לכיסאות גלגלים", "מסלולים קלים"}
+
+# ================================================================
+# מסד נתונים סטטי למנגנון Local Fallback (US31 Task 2)
+# כל התחנות מבוססות על מידע אמין וקואורדינטות מאומתות
+# ================================================================
+FALLBACK_DESTINATIONS = {
+    "ירושלים": {
+        "keywords": ["ירושלים", "jerusalem", "ירושלי", "ירושלם"],
+        "stops": [
+            {
+                "name": "הכותל המערבי",
+                "description": "אתר קדוש ומרכזי ביהדות, חלק מהעיר העתיקה",
+                "location_name": "העיר העתיקה, ירושלים",
+                "lat": 31.7767,
+                "lng": 35.2345,
+                "category": "היסטוריה",
+                "interests": ["היסטוריה", "תרבות"],
+                "duration_minutes": 60,
+                "difficulty": "קל"
+            },
+            {
+                "name": "מוזיאון ישראל",
+                "description": "מוזיאון האמנות והארכיאולוגיה הגדול בישראל",
+                "location_name": "גבעת רם, ירושלים",
+                "lat": 31.7725,
+                "lng": 35.2042,
+                "category": "תרבות",
+                "interests": ["תרבות", "היסטוריה"],
+                "duration_minutes": 120,
+                "difficulty": "קל"
+            },
+            {
+                "name": "שוק מחנה יהודה",
+                "description": "שוק מסורתי ססגוני עם מזון, תבלינים ואווירה מקומית",
+                "location_name": "מחנה יהודה, ירושלים",
+                "lat": 31.7848,
+                "lng": 35.2126,
+                "category": "אוכל",
+                "interests": ["אוכל", "קניות"],
+                "duration_minutes": 90,
+                "difficulty": "קל"
+            },
+            {
+                "name": "יד ושם",
+                "description": "מוזיאון השואה הארצי - אתר מרגש ומשמעותי",
+                "location_name": "הר הזיכרון, ירושלים",
+                "lat": 31.7742,
+                "lng": 35.1756,
+                "category": "היסטוריה",
+                "interests": ["היסטוריה"],
+                "duration_minutes": 150,
+                "difficulty": "בינוני"
+            },
+            {
+                "name": "גן סאקר",
+                "description": "פארק ירוק גדול עם שטחי דשא ונוף פסטורלי",
+                "location_name": "גן סאקר, ירושלים",
+                "lat": 31.7656,
+                "lng": 35.2214,
+                "category": "טבע",
+                "interests": ["טבע ונופים"],
+                "duration_minutes": 60,
+                "difficulty": "קל"
+            }
+        ]
+    },
+    "תל אביב": {
+        "keywords": ["תל אביב", "tel aviv", "תל-אביב", "תל אביב יפו", "תל אביב-יפו"],
+        "stops": [
+            {
+                "name": "שוק הכרמל",
+                "description": "שוק עממי וססגוני במרכז תל אביב",
+                "location_name": "שוק הכרמל, תל אביב",
+                "lat": 32.0695,
+                "lng": 34.7698,
+                "category": "אוכל",
+                "interests": ["אוכל", "קניות"],
+                "duration_minutes": 90,
+                "difficulty": "קל"
+            },
+            {
+                "name": "נמל תל אביב",
+                "description": "נמל משופץ עם מסעדות, חנויות ונוף לים",
+                "location_name": "נמל תל אביב",
+                "lat": 32.0973,
+                "lng": 34.7738,
+                "category": "אוכל",
+                "interests": ["אוכל", "טבע ונופים"],
+                "duration_minutes": 120,
+                "difficulty": "קל"
+            },
+            {
+                "name": "יפו העתיקה",
+                "description": "עיר נמל עתיקה עם סמטאות ציוריות וגלריות אמנות",
+                "location_name": "יפו העתיקה",
+                "lat": 32.0543,
+                "lng": 34.7516,
+                "category": "היסטוריה",
+                "interests": ["היסטוריה", "תרבות"],
+                "duration_minutes": 90,
+                "difficulty": "קל"
+            },
+            {
+                "name": "טיילת תל אביב",
+                "description": "טיילת חופית לאורך הים התיכון",
+                "location_name": "טיילת הרברט סמואל, תל אביב",
+                "lat": 32.0778,
+                "lng": 34.7692,
+                "category": "טבע",
+                "interests": ["טבע ונופים", "אטרקציות"],
+                "duration_minutes": 60,
+                "difficulty": "קל"
+            }
+        ]
+    },
+    "אילת": {
+        "keywords": ["אילת", "eilat", "אילתי"],
+        "stops": [
+            {
+                "name": "מצפה תת ימי",
+                "description": "חלון לעולם המים של ים סוף",
+                "location_name": "חוף האלמוגים, אילת",
+                "lat": 29.5088,
+                "lng": 34.9201,
+                "category": "אטרקציות",
+                "interests": ["אטרקציות", "טבע ונופים"],
+                "duration_minutes": 90,
+                "difficulty": "קל"
+            },
+            {
+                "name": "שמורת האלמוגים",
+                "description": "חוף שמורה לשנורקלינג וצלילה",
+                "location_name": "חוף האלמוגים, אילת",
+                "lat": 29.5097,
+                "lng": 34.9195,
+                "category": "טבע",
+                "interests": ["טבע ונופים"],
+                "duration_minutes": 120,
+                "difficulty": "בינוני"
+            },
+            {
+                "name": "טיילת הים האדום",
+                "description": "טיילת ים לאורך חוף אילת עם מסעדות ונוף",
+                "location_name": "טיילת הים האדום, אילת",
+                "lat": 29.5581,
+                "lng": 34.9482,
+                "category": "אוכל",
+                "interests": ["אוכל", "טבע ונופים"],
+                "duration_minutes": 90,
+                "difficulty": "קל"
+            }
+        ]
+    },
+    "חיפה": {
+        "keywords": ["חיפה", "haifa", "חיפאי"],
+        "stops": [
+            {
+                "name": "גני הבהאים",
+                "description": "גנים מדורגים מרהיבים על הר הכרמל",
+                "location_name": "גני הבהאים, חיפה",
+                "lat": 32.8148,
+                "lng": 34.9896,
+                "category": "טבע",
+                "interests": ["טבע ונופים", "תרבות"],
+                "duration_minutes": 60,
+                "difficulty": "קל"
+            },
+            {
+                "name": "שוק תלפיות",
+                "description": "שוק מקומי עממי בלב חיפה",
+                "location_name": "שוק תלפיות, חיפה",
+                "lat": 32.7995,
+                "lng": 34.9885,
+                "category": "אוכל",
+                "interests": ["אוכל", "קניות"],
+                "duration_minutes": 75,
+                "difficulty": "קל"
+            },
+            {
+                "name": "מוזיאון חיפה לאמנות",
+                "description": "מוזיאון אמנות עכשווית וקלאסית",
+                "location_name": "שדרות הציונות, חיפה",
+                "lat": 32.7925,
+                "lng": 34.9893,
+                "category": "תרבות",
+                "interests": ["תרבות"],
+                "duration_minutes": 90,
+                "difficulty": "קל"
+            }
+        ]
+    }
+}
 
 # ערכים חוקיים לשדות ההעדפות שנוספו עבור US24
 ALLOWED_TRIP_TYPES = {"עצמאי", "משפחתי", "זוגי", "קבוצתי"}
@@ -150,6 +354,8 @@ class TripPlanResponse(BaseModel):
     transport: str
     availability_warning: Optional[str] = None
     stops: List[PlannedStop]
+    generation_time_seconds: Optional[float] = None
+    is_fallback: Optional[bool] = None
 
 
 # ---------------------------------------------------------
@@ -182,7 +388,8 @@ def get_current_user_id(authorization: Optional[str] = Header(default=None)) -> 
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="תוקף ההתחברות פג. יש להתחבר מחדש.",
         )
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ JWT decode failed: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="אסימון ההתחברות אינו תקין. יש להתחבר מחדש.",
@@ -242,10 +449,11 @@ def _fetch_user_preferences_from_db(user_id: int) -> TripPreferencesInput:
             .eq("user_id", user_id)
             .execute()
         )
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ _fetch_user_preferences_from_db failed for user_id={user_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="טעינת ההעדפות נכשלה, נסו שוב",
+            detail="טעינת ההעדלה, נסו שוב",
         )
 
     if not res.data:
@@ -384,6 +592,204 @@ def _post_process_and_validate_stops(
     return cleaned_stops, warning
 
 
+def _search_fallback_sources(destination: str) -> dict:
+    """
+    מחפשת תחנות זמינות ממקורות הגיבוי הקיימים.
+    
+    Args:
+        destination: היעד המבוקש
+    
+    Returns:
+        dict: מילון עם המפתחות:
+            - "stops": רשימת תחנות זמינות
+            - "source_name": שם המקור (לצורך הודעות)
+            - "total_available": מספר תחנות זמינות
+    
+    Raises:
+        HTTPException: אם לא נמצא מקור מידע ליעד
+    """
+    # נרמול היעד לחיפוש
+    dest_normalized = destination.lower()
+    
+    # חיפוש במאגר הסטטי המקומי
+    matched_destination = None
+    for dest_key, dest_data in FALLBACK_DESTINATIONS.items():
+        if dest_normalized == dest_key.lower():
+            matched_destination = dest_data
+            break
+        for keyword in dest_data.get("keywords", []):
+            if keyword.lower() in dest_normalized or dest_normalized in keyword.lower():
+                matched_destination = dest_data
+                break
+        if matched_destination:
+            break
+    
+    if not matched_destination:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"מצטערים, אין מידע מקומי זמין עבור היעד '{destination}'. אנא נסו יעד אחר או נסו שוב מאוחר יותר כאשר שירות ה-AI יהיה זמין.",
+        )
+    
+    return {
+        "stops": matched_destination["stops"],
+        "source_name": "מאגר מידע מקומי",
+        "total_available": len(matched_destination["stops"])
+    }
+
+
+def _filter_stops_by_preferences(
+    available_stops: list,
+    prefs: TripPreferencesInput,
+    destination: str,
+    duration_value: int,
+    duration_unit: str
+) -> tuple:
+    """
+    מסננת תחנות לפי העדפות המשתמש ומתאימה למשך הטיול.
+    
+    Args:
+        available_stops: רשימת תחנות זמינות
+        prefs: העדפות המשתמש
+        destination: שם היעד (לצורך הודעות)
+        duration_value: משך הטיול
+        duration_unit: יחידת זמן
+    
+    Returns:
+        tuple: (filtered_stops, warning_message)
+    """
+    # הגנה מפני interests=None
+    user_interests = []
+    if prefs.interests and isinstance(prefs.interests, list):
+        user_interests = [i.strip().lower() for i in prefs.interests if i and isinstance(i, str)]
+    
+    # סינון לפי interests
+    filtered_stops = []
+    for stop in available_stops:
+        # אם אין העדפות - כל התחנות מתאימות
+        if not user_interests:
+            filtered_stops.append(stop)
+            continue
+        
+        # בדיקת התאמה לעניינים
+        stop_interests = [i.strip().lower() for i in stop.get("interests", [])]
+        if any(ui in " ".join(stop_interests) for ui in user_interests):
+            filtered_stops.append(stop)
+    
+    # בניית הודעת אזהרה מתאימה
+    if not filtered_stops and user_interests:
+        warning = (
+            f"⚠️ שירות ה-AI אינו זמין. "
+            f"המסלול נוצר מתוך {len(available_stops)} תחנות זמינות ב{destination}, "
+            f"אך אף אחת מהן אינה תואמת במדויק את תחומי העניין שבחרת "
+            f"({', '.join(prefs.interests)}). "
+            f"מוצגות תחנות כלליות. ניתן לנסות שוב מאוחר יותר עם שירות ה-AI."
+        )
+        filtered_stops = available_stops  # הצג הכל עם אזהרה
+    else:
+        interest_match_text = ""
+        if user_interests and filtered_stops:
+            interest_match_text = f" נמצאו {len(filtered_stops)} תחנות מתאימות להעדפותיך."
+        elif not user_interests:
+            interest_match_text = " מוצגות תחנות מומלצות."
+        
+        warning = (
+            f"ℹ️ שירות ה-AI אינו זמין. "
+            f"המסלול נוצר מתוך מאגר מידע מקומי.{interest_match_text} "
+            f"ניתן לנסות שוב מאוחר יותר לקבלת המלצות מותאמות אישית יותר."
+        )
+    
+    # התאמת מספר תחנות למשך הטיול
+    if duration_unit == "hours":
+        # חישוב: כל תחנה 60-90 דקות + 15 דקות נסיעה
+        max_stops = max(1, min(len(filtered_stops), (duration_value + 1) // 2))
+    else:  # days
+        # חישוב: יום אחד → 3 תחנות (טיול רגוע)
+        stops_per_day = 3
+        max_stops = max(2, min(len(filtered_stops), duration_value * stops_per_day))
+    
+    selected_stops = filtered_stops[:max_stops]
+    
+    # אזהרה נוספת אם המסלול קצר מדי
+    if len(selected_stops) < 2:
+        warning += (
+            f" שימו לב: משך הטיול ({duration_value} {duration_unit}) "
+            f"מאפשר רק {len(selected_stops)} תחנה."
+        )
+    
+    return selected_stops, warning
+
+
+def _generate_fallback_trip(
+    destination: str,
+    duration_value: int,
+    duration_unit: str,
+    start_time_str: str,
+    prefs: TripPreferencesInput,
+) -> tuple:
+    """
+    מתזמרת את תהליך יצירת מסלול חלופי: חיפוש, סינון ועיבוד.
+    
+    Args:
+        destination: היעד המבוקש
+        duration_value: משך הטיול (מספר)
+        duration_unit: יחידת זמן ("hours" או "days")
+        start_time_str: שעת התחלה (פורמט "HH:MM")
+        prefs: העדפות המשתמש
+    
+    Returns:
+        tuple: (stops_list, warning_message)
+    
+    Raises:
+        HTTPException: אם אין נתונים מתאימים ליעד המבוקש
+    """
+    # הגנה מפני ערכים חסרים
+    destination = (destination or "").strip()
+    if not destination:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="נדרש יעד תקין ליצירת מסלול.",
+        )
+    
+    duration_value = max(1, int(duration_value or 1))
+    duration_unit = (duration_unit or "days").lower()
+    start_time_str = (start_time_str or "09:00").strip()
+    
+    # הגנה מפני prefs=None
+    if prefs is None:
+        prefs = TripPreferencesInput()
+    
+    # שלב 1: חיפוש תחנות ממקורות גיבוי
+    source_data = _search_fallback_sources(destination)
+    available_stops = source_data["stops"]
+    
+    # שלב 2: סינון והתאמה להעדפות
+    selected_stops, fallback_warning = _filter_stops_by_preferences(
+        available_stops=available_stops,
+        prefs=prefs,
+        destination=destination,
+        duration_value=duration_value,
+        duration_unit=duration_unit
+    )
+    
+    # הגנה מפני transport=None
+    transport = (prefs.transport or "רכב").strip()
+    
+    # שלב 3: עיבוד דרך הפונקציה הקיימת
+    stops, existing_warning = _post_process_and_validate_stops(
+        raw_stops=selected_stops,
+        duration_value=duration_value,
+        duration_unit=duration_unit,
+        start_time_str=start_time_str,
+        transport=transport,
+    )
+    
+    # שילוב אזהרות
+    if existing_warning and "נמצאו רק" in existing_warning:
+        fallback_warning = fallback_warning + " " + existing_warning
+    
+    return stops, fallback_warning
+
+
 # ---------------------------------------------------------
 # הרשמת משתמש חדש (US7 — ולידציה מלאה + JWT)
 # ---------------------------------------------------------
@@ -421,7 +827,8 @@ def register(credentials: RegisterCredentials):
             .eq("email", email)
             .execute()
         )
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ POST /api/register - check email failed for email={email}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="אירעה שגיאה בבדיקת האימייל, נסו שוב",
@@ -446,6 +853,7 @@ def register(credentials: RegisterCredentials):
             "password_hash": password_hash
         }).execute()
     except Exception as exc:
+        logging.error(f"❌ POST /api/register - insert user failed for email={email}: {exc}", exc_info=True)
         if "duplicate key" in str(exc).lower():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -490,7 +898,8 @@ def login(credentials: UserCredentials):
             .eq("email", email)
             .execute()
         )
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ POST /api/login failed for email={email}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="אירעה שגיאה בהתחברות, נסו שוב",
@@ -546,7 +955,8 @@ def get_preferences(current_user_id: int = Depends(get_current_user_id)):
             .eq("user_id", current_user_id)
             .execute()
         )
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ GET /api/preferences failed for user_id={current_user_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="טעינת ההעדפות נכשלה, נסו שוב",
@@ -625,7 +1035,8 @@ def save_preferences(
             .eq("user_id", current_user_id)
             .execute()
         )
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ PUT /api/preferences - select failed for user_id={current_user_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="שמירת ההעדפות נכשלה, נסו שוב",
@@ -684,7 +1095,8 @@ def save_preferences(
             .upsert(record, on_conflict="user_id")
             .execute()
         )
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ PUT /api/preferences - upsert failed for user_id={current_user_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="שמירת ההעדפות נכשלה, נסו שוב",
@@ -727,7 +1139,8 @@ def get_my_profile(current_user_id: int = Depends(get_current_user_id)):
         )
     except HTTPException:
         raise
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ GET /api/profile failed for user_id={current_user_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="אירעה שגיאה בטעינת פרטי הפרופיל. נסו שוב.",
@@ -753,7 +1166,8 @@ def update_my_profile(
             .neq("id", current_user_id)
             .execute()
         )
-    except Exception:
+    except Exception as e:
+        logging.error(f"❌ PATCH /api/profile - check email failed for user_id={current_user_id}: {e}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="אירעה שגיאה בבדיקת האימייל. נסו שוב.",
@@ -789,6 +1203,7 @@ def update_my_profile(
     except HTTPException:
         raise
     except Exception as exc:
+        logging.error(f"❌ PATCH /api/profile - update failed for user_id={current_user_id}: {exc}", exc_info=True)
         if "duplicate key" in str(exc).lower():
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -801,13 +1216,16 @@ def update_my_profile(
 
 
 # ---------------------------------------------------------
-# POST /api/trips/plan — יצירת מסלול טיול מבוסס AI (US24)
+# POST /api/trips/plan — יצירת מסלול טיול מבוסס AI (US24 + US31 Task 2)
 # ---------------------------------------------------------
 @app.post("/api/trips/plan", response_model=TripPlanResponse)
 def plan_trip_with_ai(
     payload: TripPlanRequest,
     current_user_id: int = Depends(get_current_user_id),
 ):
+    # התחלת מדידת זמן יצירת המסלול (Task 1)
+    start_time = time.perf_counter()
+    
     destination = payload.destination.strip()
     if len(destination) < 2:
         raise HTTPException(
@@ -820,20 +1238,25 @@ def plan_trip_with_ai(
     else:
         prefs = payload.preferences
 
-    if not genai or not GEMINI_API_KEY:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="שירות ה-AI אינו זמין כרגע (חסר מפתח GEMINI_API_KEY בשרת).",
+    # ניסיון יצירת מסלול באמצעות AI
+    ai_succeeded = False
+    raw_stops = None
+    
+    try:
+        # בדיקת זמינות AI
+        if not genai:
+            raise ImportError("Gemini library not available")
+        if not GEMINI_API_KEY:
+            raise ValueError("GEMINI_API_KEY not configured")
+
+        duration_label = (
+            f"{payload.duration_value} שעות"
+            if payload.duration_unit == "hours"
+            else f"{payload.duration_value} ימים"
         )
+        interests_text = ", ".join(prefs.interests) if prefs.interests else "כללי"
 
-    duration_label = (
-        f"{payload.duration_value} שעות"
-        if payload.duration_unit == "hours"
-        else f"{payload.duration_value} ימים"
-    )
-    interests_text = ", ".join(prefs.interests) if prefs.interests else "כללי"
-
-    prompt = f"""
+        prompt = f"""
 אתה מתכנן טיולים מקצועי. צור מסלול טיול מובנה בעברית בהתאם לנתונים הבאים:
 - יעד: {destination}
 - משך הטיול: {duration_label}
@@ -868,51 +1291,104 @@ def plan_trip_with_ai(
 }}
 """
 
-    raw_stops = None
-    for attempt in range(3):  # עד 3 ניסיונות אוטומטיים
-        try:
-            client = genai.Client(api_key=GEMINI_API_KEY)
-            response = client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.4,
-                ),
-            )
-            raw_text = (response.text or "").strip()
-            if raw_text.startswith("```"):
-                raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text).strip()
-            parsed = json.loads(raw_text)
-            raw_stops = parsed.get("stops", [])
-            break
-        except Exception as e:
-            print(f"GEMINI ATTEMPT {attempt + 1} ERROR: {e}")
+        # לולאת ניסיונות חוזרים
+        for attempt in range(3):
+            try:
+                client = genai.Client(api_key=GEMINI_API_KEY)
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.4,
+                    ),
+                )
+                raw_text = (response.text or "").strip()
+                if raw_text.startswith("```"):
+                    raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text).strip()
+                parsed = json.loads(raw_text)
+                raw_stops = parsed.get("stops", [])
+                if raw_stops:
+                    ai_succeeded = True
+                    break
+            except (json.JSONDecodeError, KeyError) as parse_error:
+                logging.warning(f"Gemini attempt {attempt + 1} - parsing error: {type(parse_error).__name__}")
+            except Exception as api_error:
+                logging.warning(f"Gemini attempt {attempt + 1} - API error: {type(api_error).__name__}")
+            
             if attempt < 2:
                 time.sleep(1.5 * (attempt + 1))
 
-    if raw_stops is None:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="אירעה שגיאה בתקשורת עם מודל ה-AI ביצירת המסלור. אנא נסו שוב.",
+        if not raw_stops:
+            raise RuntimeError("AI returned no valid stops after 3 attempts")
+
+        # הצלחה - עיבוד נתונים מ-AI
+        stops, warning = _post_process_and_validate_stops(
+            raw_stops=raw_stops,
+            duration_value=payload.duration_value,
+            duration_unit=payload.duration_unit,
+            start_time_str=payload.start_time or "09:00",
+            transport=prefs.transport,
         )
 
-    stops, warning = _post_process_and_validate_stops(
-        raw_stops=raw_stops,
-        duration_value=payload.duration_value,
-        duration_unit=payload.duration_unit,
-        start_time_str=payload.start_time or "09:00",
-        transport=prefs.transport,
-    )
+        # חישוב זמן יצירת המסלול
+        generation_time = round(time.perf_counter() - start_time, 2)
 
-    return TripPlanResponse(
-        destination=destination,
-        duration_value=payload.duration_value,
-        duration_unit=payload.duration_unit,
-        transport=prefs.transport,
-        availability_warning=warning,
-        stops=stops,
-    )
+        return TripPlanResponse(
+            destination=destination,
+            duration_value=payload.duration_value,
+            duration_unit=payload.duration_unit,
+            transport=prefs.transport,
+            availability_warning=warning,
+            stops=stops,
+            generation_time_seconds=generation_time,
+            is_fallback=False,
+        )
+    
+    except (ImportError, ValueError, RuntimeError) as expected_ai_error:
+        # שגיאות צפויות של AI - מעבר ל-fallback
+        logging.info(f"AI_UNAVAILABLE: {type(expected_ai_error).__name__} - {expected_ai_error}")
+    
+    except Exception as unexpected_error:
+        # שגיאה בלתי צפויה - לוג מפורט ללא חשיפה למשתמש
+        logging.error(f"UNEXPECTED_ERROR_IN_AI_PLANNING: {type(unexpected_error).__name__}", exc_info=True)
+    
+    # ═══════════════════════════════════════════════════════════
+    # מעבר ל-Fallback (מקום אחד ויחיד לכל סוגי הכשלים)
+    # ═══════════════════════════════════════════════════════════
+    try:
+        logging.info(f"Attempting fallback for destination: {destination}")
+        fallback_stops, fallback_warning = _generate_fallback_trip(
+            destination=destination,
+            duration_value=payload.duration_value,
+            duration_unit=payload.duration_unit,
+            start_time_str=payload.start_time or "09:00",
+            prefs=prefs,
+        )
+        generation_time = round(time.perf_counter() - start_time, 2)
+        
+        return TripPlanResponse(
+            destination=destination,
+            duration_value=payload.duration_value,
+            duration_unit=payload.duration_unit,
+            transport=prefs.transport,
+            availability_warning=fallback_warning,
+            stops=fallback_stops,
+            generation_time_seconds=generation_time,
+            is_fallback=True,
+        )
+    
+    except HTTPException as known_fallback_error:
+        # יעד לא נמצא - העברה ללקוח (הודעה ידידותית כבר ב-HTTPException)
+        raise
+    
+    except Exception as fallback_error:
+        # כשל טכני ב-fallback - לוג מפורט ללא חשיפה
+        logging.error(f"FALLBACK_MECHANISM_FAILED: {type(fallback_error).__name__}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="שירות ה-AI אינו זמין ולא ניתן ליצור מסלול חלופי כרגע. אנא נסו שוב מאוחר יותר.",
+        )
 
 
 # ---------------------------------------------------------

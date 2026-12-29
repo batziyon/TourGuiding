@@ -5,9 +5,6 @@ const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8000";
 const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const PHONE_REGEX = /^[0-9+\-\s()]{7,20}$/;
 
-const getToken = () =>
-  sessionStorage.getItem("token") || localStorage.getItem("token") || "";
-
 const readStoredJson = (key, fallback) => {
   try {
     const raw = sessionStorage.getItem(key);
@@ -15,6 +12,11 @@ const readStoredJson = (key, fallback) => {
   } catch {
     return fallback;
   }
+};
+
+const getToken = () => {
+  const user = readStoredJson("user", {});
+  return user.token || "";
 };
 
 export default function Profile() {

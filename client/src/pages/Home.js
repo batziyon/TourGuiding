@@ -33,13 +33,17 @@ export default function Home() {
           <div style={styles.tile}>
             <h3>תכנון טיול חדש</h3>
             <p>צרו מסלול טיול מותאם אישית</p>
-            <button style={styles.button}>לתכנון טיול</button>
+            <button style={styles.button} onClick={() => navigate("/plan")}>
+              לתכנון טיול
+            </button>
           </div>
 
           <div style={styles.tile}>
             <h3>המסלולים שלי</h3>
             <p>צפו במסלולים ששמרתם</p>
-            <button style={styles.button}>המסלולים שלי</button>
+            <button style={styles.button} onClick={() => alert("התכונה 'המסלולים שלי' תהיה זמינה בקרוב")}>
+              המסלולים שלי
+            </button>
           </div>
 
           <div style={styles.tile}>
