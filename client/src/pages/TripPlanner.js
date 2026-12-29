@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, clearSession, getUser } from "../auth";
 import TripReviews from "../components/TripReviews";
+import TripRouteEditor, { SavedTripList, RouteOverview } from "../components/TripRouteEditor";
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8000";
 
@@ -43,6 +44,12 @@ export default function TripPlanner() {
   const [error, setError] = useState("");
   const [planResult, setPlanResult] = useState(null);
   const [selectedStopOrder, setSelectedStopOrder] = useState(null);
+  const [mapDay, setMapDay] = useState("all");
+  const [routeEpoch, setRouteEpoch] = useState(0);
+  const [routeDirty, setRouteDirty] = useState(false);
+  const [routeSaving, setRouteSaving] = useState(false);
+  const [savedRefresh, setSavedRefresh] = useState(0);
+  const routeSaveRef = useRef(false);
 
   // Task 4: state למניעת race condition - מונע שמירה אוטומטית לפני סיום שחזור
   const [isDraftRestored, setIsDraftRestored] = useState(false);
@@ -54,7 +61,7 @@ export default function TripPlanner() {
   const getUserId = () => {
     try {
       const user = getUser();
-      return user?.userId || null;
+      return user?.userId ?? user?.user_id ?? user?.id ?? null;
     } catch {
       return null;
     }
@@ -190,6 +197,7 @@ export default function TripPlanner() {
     const savedPlan = restoreLastPlan();
     if (savedPlan && Array.isArray(savedPlan.stops)) {
       setPlanResult(savedPlan);
+      setRouteDirty(Boolean(savedPlan.route_dirty));
       setSelectedStopOrder(savedPlan.stops?.[0]?.order || null);
     }
 
@@ -261,7 +269,7 @@ export default function TripPlanner() {
     if (e) e.preventDefault();
 
     // Task 6: בדיקת נעילה - אם כבר קיימת בקשה פעילה, אל תשלח נוספת
-    if (activeRequestRef.current) {
+    if (activeRequestRef.current || routeSaveRef.current) {
       console.warn("Request already in progress, ignoring duplicate");
       return;
     }
@@ -271,6 +279,7 @@ export default function TripPlanner() {
       return;
     }
 
+    if (routeDirty && !window.confirm("יש שינויים שלא נשמרו. ליצור מסלול חדש בכל זאת?")) return;
     setError("");
 
     if (!destination.trim() || destination.trim().length < 2) {
@@ -330,9 +339,18 @@ export default function TripPlanner() {
       }
 
       // Task 3: עדכון planResult רק בהצלחה (AI או Fallback)
-      setPlanResult(data);
-      setSelectedStopOrder(data.stops?.[0]?.order || null);
-      persistLastPlan(data);
+      const result = {
+        ...data,
+        start_time: data.start_time || startTime,
+        preferences: data.preferences || (useProfilePrefs ? profilePrefs : tempPrefs),
+        route_dirty: false,
+      };
+      setPlanResult(result);
+      setRouteEpoch(value => value + 1);
+      setRouteDirty(false);
+      setMapDay("all");
+      setSelectedStopOrder(result.stops?.[0]?.order || null);
+      persistLastPlan(result);
 
       // Task 4: מחיקת טיוטה רק אחרי קבלת מסלול תקין (AI או Fallback)
       clearDraft();
@@ -376,9 +394,45 @@ export default function TripPlanner() {
     }
   };
 
-  const selectedStop =
-    planResult?.stops?.find((s) => s.order === selectedStopOrder) ||
-    planResult?.stops?.[0];
+  const setEditorBusy = (value) => {
+    routeSaveRef.current = value;
+    setRouteSaving(value);
+  };
+  const applyRouteEdit = (next, order) => {
+    const draft = {...next, route_dirty: true};
+    setPlanResult(draft);
+    setRouteDirty(true);
+    setSelectedStopOrder(order ?? draft.stops[0]?.order ?? null);
+    persistLastPlan(draft);
+  };
+  const acceptSavedRoute = (next, order) => {
+    const saved = {...next, route_dirty: false};
+    setPlanResult(saved);
+    setRouteDirty(false);
+    setSelectedStopOrder(order ?? saved.stops[0]?.order ?? null);
+    persistLastPlan(saved);
+    setSavedRefresh(n => n + 1);
+  };
+  const openSavedRoute = (trip) => {
+    if (routeSaving || isLoading) return;
+    if (routeDirty && !window.confirm("יש שינויים שלא נשמרו. לעבור למסלול שמור בכל זאת?")) return;
+    setPlanResult({...trip, route_dirty: false});
+    setRouteEpoch(value => value + 1);
+    setRouteDirty(false);
+    setMapDay("all");
+    setSelectedStopOrder(trip.stops?.[0]?.order ?? null);
+    setDestination(trip.destination);
+    setDurationValue(trip.duration_value);
+    setDurationUnit(trip.duration_unit);
+    setStartTime(trip.start_time || "09:00");
+    if (trip.preferences && Object.keys(trip.preferences).length) {
+      setUseProfilePrefs(false);
+      setTempPrefs({...profilePrefs, ...trip.preferences});
+    }
+    persistLastPlan({...trip, route_dirty: false});
+  };
+  const mappedStops = (planResult?.stops || []).filter(s => mapDay === "all" || String(s.day) === mapDay);
+  const selectedStop = mappedStops.find(s => s.order === selectedStopOrder) || mappedStops[0];
 
   const currentTripId =
     planResult?.trip_id ?? planResult?.tripId ?? planResult?.id ?? null;
@@ -393,6 +447,8 @@ export default function TripPlanner() {
           </Link>
         </div>
 
+        <SavedTripList onOpen={openSavedRoute} refreshKey={savedRefresh} disabled={isLoading || routeSaving}
+          initialOpen={new URLSearchParams(window.location.search).get("saved")==="1"}/>
         <form style={styles.card} onSubmit={handlePlanTripWithRetry}>
           <div style={styles.row}>
             <div style={styles.col}>
@@ -403,7 +459,7 @@ export default function TripPlanner() {
                 placeholder="לדוגמה: ירושלים, רומא, פריז..."
                 value={destination}
                 onChange={(e) => setDestination(e.target.value)}
-                disabled={isLoading}
+                disabled={isLoading || routeSaving}
               />
             </div>
 
@@ -416,7 +472,7 @@ export default function TripPlanner() {
                 style={styles.input}
                 value={durationValue}
                 onChange={(e) => setDurationValue(Number(e.target.value) || 1)}
-                disabled={isLoading}
+                disabled={isLoading || routeSaving}
               />
             </div>
 
@@ -426,7 +482,7 @@ export default function TripPlanner() {
                 style={styles.input}
                 value={durationUnit}
                 onChange={(e) => setDurationUnit(e.target.value)}
-                disabled={isLoading}
+                disabled={isLoading || routeSaving}
               >
                 <option value="days">ימים</option>
                 <option value="hours">שעות</option>
@@ -440,7 +496,7 @@ export default function TripPlanner() {
                 style={styles.input}
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
-                disabled={isLoading}
+                disabled={isLoading || routeSaving}
               />
             </div>
           </div>
@@ -558,20 +614,20 @@ export default function TripPlanner() {
                 type="button"
                 style={styles.retryBtn}
                 onClick={() => handlePlanTripWithRetry(null)}
-                disabled={isLoading}
+                disabled={isLoading || routeSaving}
               >
                 ניסיון חוזר
               </button>
             </div>
           )}
 
-          <button style={styles.button} disabled={isLoading || !preferencesReady}>
+          <button style={styles.button} disabled={isLoading || routeSaving || !preferencesReady}>
             {isLoading ? "בונה עבורך מסלול חכם..." : "צור מסלול טיול"}
           </button>
         </form>
 
         {planResult && (
-          <div style={styles.resultsGrid}>
+          <div style={styles.resultsGrid} className="trip-results-grid">
             {planResult.is_fallback && (
               <div style={styles.fallbackWarningBox}>
                 <strong>⚠️ שירות ה-AI אינו זמין כרגע</strong>
@@ -599,41 +655,27 @@ export default function TripPlanner() {
                 </div>
               )}
 
-              <div style={styles.timeline}>
-                {planResult.stops.map((stop) => {
-                  const isActive = stop.order === selectedStopOrder;
-                  return (
-                    <div
-                      key={stop.order}
-                      onClick={() => setSelectedStopOrder(stop.order)}
-                      style={{
-                        ...styles.stopCard,
-                        borderColor: isActive ? "#2563eb" : "#e5e7eb",
-                        background: isActive ? "#eff6ff" : "#fff",
-                      }}
-                    >
-                      <div style={styles.stopBadge}>{stop.order}</div>
-                      <div style={{ flex: 1 }}>
-                        <div style={styles.stopHeader}>
-                          <strong>{stop.name}</strong>
-                          <span style={styles.timeBadge}>
-                            יום {stop.day} • {stop.estimated_arrival}
-                          </span>
-                        </div>
-                        <p style={styles.stopDesc}>{stop.description}</p>
-                        <small style={styles.stopMeta}>
-                          {stop.location_name} • משך משוער:{" "}
-                          {stop.duration_minutes} דק׳
-                        </small>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <TripRouteEditor
+                key={routeEpoch}
+                plan={{
+                  ...planResult,
+                  start_time: planResult.start_time || "09:00",
+                  preferences: planResult.preferences || {...profilePrefs, transport: planResult.transport}
+                }}
+                selectedOrder={selectedStopOrder}
+                onSelect={setSelectedStopOrder}
+                onFilterDay={setMapDay}
+                onChange={applyRouteEdit}
+                onSaved={acceptSavedRoute}
+                busy={isLoading || routeSaving}
+                setBusy={setEditorBusy}
+                dirty={routeDirty}
+              />
             </div>
 
             <div style={styles.card}>
               <h2>מפת המסלול</h2>
+              <RouteOverview stops={mappedStops} selectedOrder={selectedStopOrder} onSelect={setSelectedStopOrder}/>
               {selectedStop ? (
                 <div>
                   <iframe
