@@ -373,7 +373,6 @@ def demo_status():
 def demo_login(profile: Literal["solo", "family"] = "solo"):
     if not demo_enabled():
         raise HTTPException(404, "חשבון הדגמה אינו זמין")
-    # Each visitor gets an isolated, temporary demo; no real user data.
     name = "משפחה עם ילדים" if profile == "family" else "מטייל עצמאי"
     result = create_session({"id": "demo-" + secrets.token_hex(16),
                              "full_name": name, "email": ""}, demo=True)
@@ -398,8 +397,6 @@ def load_preferences(session):
     try:
         return Preferences.model_validate(data)
     except ValidationError:
-        # Older onboarding accepted arbitrary strings. Make legacy rows readable
-        # without changing the database or weakening validation of new writes.
         defaults = Preferences().model_dump()
         cleaned = dict(data)
         allowed_interests = set(get_args(get_args(Preferences.model_fields["interests"].annotation)[0]))
@@ -451,9 +448,6 @@ def put_preferences(preferences: Preferences, auth=Depends(authenticated)):
 
 @app.put("/api/users/me/preferences")
 def put_shared_preferences(preferences: Preferences, auth=Depends(authenticated)):
-    """Compatibility with onboarding and temporary-trip branches.
-    Preserve fields omitted by their five-field preference form.
-    """
     _, session = auth
     data = load_preferences(session).model_dump()
     data.update(preferences.model_dump(exclude_unset=True))
@@ -523,6 +517,7 @@ class PlannedStop(BaseModel):
 
 
 class TripPlanResponse(BaseModel):
+    trip_id: Optional[int] = None
     destination: str
     duration_value: int
     duration_unit: str
@@ -531,6 +526,8 @@ class TripPlanResponse(BaseModel):
     stops: List[PlannedStop]
     generation_time_seconds: Optional[float] = None
     is_fallback: Optional[bool] = None
+
+
 # ---------------------------------------------------------
 # אימות JWT (מנגנון האימות היחיד בשרת)
 # ---------------------------------------------------------
@@ -642,13 +639,10 @@ def _resolve_optional_preference_field(
     allowed_values: Optional[set] = None,
     error_detail: Optional[str] = None,
 ) -> str:
-    # שדה שלא נשלח כלל — נשמר הערך הקיים ברשומה (או ברירת המחדל בהיעדר רשומה).
     if field_name not in payload.model_fields_set:
         return existing_value if existing_value else default_value
 
     value = getattr(payload, field_name)
-
-    # שדה שנשלח במפורש כ-null או כמחרוזת ריקה — מאופס לברירת המחדל.
     if value is None:
         return default_value
 
@@ -755,25 +749,8 @@ def _post_process_and_validate_stops(
 
 
 def _search_fallback_sources(destination: str) -> dict:
-    """
-    מחפשת תחנות זמינות ממקורות הגיבוי הקיימים.
-
-    Args:
-        destination: היעד המבוקש
-
-    Returns:
-        dict: מילון עם המפתחות:
-            - "stops": רשימת תחנות זמינות
-            - "source_name": שם המקור (לצורך הודעות)
-            - "total_available": מספר תחנות זמינות
-
-    Raises:
-        HTTPException: אם לא נמצא מקור מידע ליעד
-    """
-    # נרמול היעד לחיפוש
     dest_normalized = destination.lower()
 
-    # חיפוש במאגר הסטטי המקומי
     matched_destination = None
     for dest_key, dest_data in FALLBACK_DESTINATIONS.items():
         if dest_normalized == dest_key.lower():
@@ -806,38 +783,20 @@ def _filter_stops_by_preferences(
     duration_value: int,
     duration_unit: str
 ) -> tuple:
-    """
-    מסננת תחנות לפי העדפות המשתמש ומתאימה למשך הטיול.
-
-    Args:
-        available_stops: רשימת תחנות זמינות
-        prefs: העדפות המשתמש
-        destination: שם היעד (לצורך הודעות)
-        duration_value: משך הטיול
-        duration_unit: יחידת זמן
-
-    Returns:
-        tuple: (filtered_stops, warning_message)
-    """
-    # הגנה מפני interests=None
     user_interests = []
     if prefs.interests and isinstance(prefs.interests, list):
         user_interests = [i.strip().lower() for i in prefs.interests if i and isinstance(i, str)]
 
-    # סינון לפי interests
     filtered_stops = []
     for stop in available_stops:
-        # אם אין העדפות - כל התחנות מתאימות
         if not user_interests:
             filtered_stops.append(stop)
             continue
 
-        # בדיקת התאמה לעניינים
         stop_interests = [i.strip().lower() for i in stop.get("interests", [])]
         if any(ui in " ".join(stop_interests) for ui in user_interests):
             filtered_stops.append(stop)
 
-    # בניית הודעת אזהרה מתאימה
     if not filtered_stops and user_interests:
         warning = (
             f"⚠️ שירות ה-AI אינו זמין. "
@@ -846,7 +805,7 @@ def _filter_stops_by_preferences(
             f"({', '.join(prefs.interests)}). "
             f"מוצגות תחנות כלליות. ניתן לנסות שוב מאוחר יותר עם שירות ה-AI."
         )
-        filtered_stops = available_stops  # הצג הכל עם אזהרה
+        filtered_stops = available_stops
     else:
         interest_match_text = ""
         if user_interests and filtered_stops:
@@ -860,18 +819,14 @@ def _filter_stops_by_preferences(
             f"ניתן לנסות שוב מאוחר יותר לקבלת המלצות מותאמות אישית יותר."
         )
 
-    # התאמת מספר תחנות למשך הטיול
     if duration_unit == "hours":
-        # חישוב: כל תחנה 60-90 דקות + 15 דקות נסיעה
         max_stops = max(1, min(len(filtered_stops), (duration_value + 1) // 2))
-    else:  # days
-        # חישוב: יום אחד → 3 תחנות (טיול רגוע)
+    else:
         stops_per_day = 3
         max_stops = max(2, min(len(filtered_stops), duration_value * stops_per_day))
 
     selected_stops = filtered_stops[:max_stops]
 
-    # אזהרה נוספת אם המסלול קצר מדי
     if len(selected_stops) < 2:
         warning += (
             f" שימו לב: משך הטיול ({duration_value} {duration_unit}) "
@@ -888,23 +843,6 @@ def _generate_fallback_trip(
     start_time_str: str,
     prefs: TripPreferencesInput,
 ) -> tuple:
-    """
-    מתזמרת את תהליך יצירת מסלול חלופי: חיפוש, סינון ועיבוד.
-
-    Args:
-        destination: היעד המבוקש
-        duration_value: משך הטיול (מספר)
-        duration_unit: יחידת זמן ("hours" או "days")
-        start_time_str: שעת התחלה (פורמט "HH:MM")
-        prefs: העדפות המשתמש
-
-    Returns:
-        tuple: (stops_list, warning_message)
-
-    Raises:
-        HTTPException: אם אין נתונים מתאימים ליעד המבוקש
-    """
-    # הגנה מפני ערכים חסרים
     destination = (destination or "").strip()
     if not destination:
         raise HTTPException(
@@ -916,15 +854,12 @@ def _generate_fallback_trip(
     duration_unit = (duration_unit or "days").lower()
     start_time_str = (start_time_str or "09:00").strip()
 
-    # הגנה מפני prefs=None
     if prefs is None:
         prefs = TripPreferencesInput()
 
-    # שלב 1: חיפוש תחנות ממקורות גיבוי
     source_data = _search_fallback_sources(destination)
     available_stops = source_data["stops"]
 
-    # שלב 2: סינון והתאמה להעדפות
     selected_stops, fallback_warning = _filter_stops_by_preferences(
         available_stops=available_stops,
         prefs=prefs,
@@ -933,10 +868,8 @@ def _generate_fallback_trip(
         duration_unit=duration_unit
     )
 
-    # הגנה מפני transport=None
     transport = (prefs.transport or "רכב").strip()
 
-    # שלב 3: עיבוד דרך הפונקציה הקיימת
     stops, existing_warning = _post_process_and_validate_stops(
         raw_stops=selected_stops,
         duration_value=duration_value,
@@ -945,11 +878,43 @@ def _generate_fallback_trip(
         transport=transport,
     )
 
-    # שילוב אזהרות
     if existing_warning and "נמצאו רק" in existing_warning:
         fallback_warning = fallback_warning + " " + existing_warning
 
     return stops, fallback_warning
+
+
+def _save_planned_trip_to_db(
+    user_id,
+    destination: str,
+    duration_value: int,
+    duration_unit: str,
+    transport: str,
+    stops: List[PlannedStop],
+    is_fallback: bool,
+) -> Optional[int]:
+    if isinstance(user_id, str) and user_id.startswith("demo-"):
+        return None
+
+    payload = {
+        "user_id": user_id,
+        "destination": destination,
+        "duration_value": duration_value,
+        "duration_unit": duration_unit,
+        "transport": transport,
+        "is_fallback": is_fallback,
+        "stops": [s.model_dump() for s in stops],
+    }
+
+    for table_name in ("trips", "saved_trips"):
+        try:
+            res = supabase.table(table_name).insert(payload).execute()
+            if res.data and isinstance(res.data[0], dict) and res.data[0].get("id") is not None:
+                return int(res.data[0]["id"])
+        except Exception as e:
+            logging.warning(f"Could not save planned trip to '{table_name}': {e}")
+
+    return None
 
 
 # ---------------------------------------------------------
@@ -957,57 +922,29 @@ def _generate_fallback_trip(
 # ---------------------------------------------------------
 @app.post("/api/register")
 def register(credentials: RegisterCredentials):
-    # בדיקת שם מלא: חובה, ניקוי רווחים מיותרים, לפחות שתי מילים
     full_name = " ".join(credentials.full_name.split())
     email = credentials.email.strip().lower()
     password = credentials.password
 
     if not full_name:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="יש להזין שם מלא",
-        )
-
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="יש להזין שם מלא")
     if len(full_name.split()) < 2:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="השם המלא חייב להכיל לפחות שתי מילים (שם פרטי ושם משפחה)",
-        )
-
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="השם המלא חייב להכיל לפחות שתי מילים (שם פרטי ושם משפחה)")
     validate_email(email)
-
     if len(password) < 8:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="הסיסמה חייבת להכיל לפחות 8 תווים",
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="הסיסמה חייבת להכיל לפחות 8 תווים")
 
     try:
-        existing = (
-            supabase.table("users")
-            .select("id")
-            .eq("email", email)
-            .execute()
-        )
+        existing = supabase.table("users").select("id").eq("email", email).execute()
     except Exception as e:
         logging.error(f"❌ POST /api/register - check email failed for email={email}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="אירעה שגיאה בבדיקת האימייל, נסו שוב",
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="אירעה שגיאה בבדיקת האימייל, נסו שוב")
 
     if existing.data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="האימייל כבר רשום במערכת",
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="האימייל כבר רשום במערכת")
 
-    password_hash = bcrypt.hashpw(
-        password.encode("utf-8"),
-        bcrypt.gensalt(),
-    ).decode("utf-8")
+    password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
-    # שמירת המשתמש בבסיס הנתונים (city/phone בטבלה ניתנים להשמטה)
     try:
         result = supabase.table("users").insert({
             "full_name": full_name,
@@ -1017,25 +954,15 @@ def register(credentials: RegisterCredentials):
     except Exception as exc:
         logging.error(f"❌ POST /api/register - insert user failed for email={email}: {exc}", exc_info=True)
         if "duplicate key" in str(exc).lower():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="האימייל כבר רשום במערכת",
-            )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="שמירת המשתמש נכשלה, נסו שוב",
-        )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="האימייל כבר רשום במערכת")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="שמירת המשתמש נכשלה, נסו שוב")
 
     if not result.data:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="שמירת המשתמש נכשלה, נסו שוב",
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="שמירת המשתמש נכשלה, נסו שוב")
 
     user_data = result.data[0]
     session_result = create_session(user_data)
 
-    # שמירה על פורמט ה-JSON שה-Frontend מצפה לו
     return {
         "message": "ההרשמה הושלמה בהצלחה!",
         "user_id": session_result["user_id"],
@@ -1056,24 +983,13 @@ def login(credentials: UserCredentials):
     validate_email(email)
 
     try:
-        result = (
-            supabase.table("users")
-            .select("*")
-            .eq("email", email)
-            .execute()
-        )
+        result = supabase.table("users").select("*").eq("email", email).execute()
     except Exception as e:
         logging.error(f"❌ POST /api/login failed for email={email}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="אירעה שגיאה בהתחברות, נסו שוב",
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="אירעה שגיאה בהתחברות, נסו שוב")
 
     if not result.data:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="מייל או סיסמה שגויים",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="מייל או סיסמה שגויים")
 
     user = result.data[0]
 
@@ -1084,20 +1000,13 @@ def login(credentials: UserCredentials):
         )
     except (ValueError, TypeError, AttributeError):
         print("LOGIN: password_hash invalid or missing for user", user.get("id"))
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="מייל או סיסמה שגויים",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="מייל או סיסמה שגויים")
 
     if not password_matches:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="מייל או סיסמה שגויים",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="מייל או סיסמה שגויים")
 
     session_result = create_session(user)
 
-    # שמירה על פורמט ה-JSON שה-Frontend מצפה לו (כולל message)
     return {
         "message": f"ברוך הבא, {user.get('full_name', email)}!",
         "user_id": session_result["user_id"],
@@ -1121,17 +1030,14 @@ def get_my_profile(current_user_id: int = Depends(real_user_id)):
     try:
         result = (
             supabase.table("users")
-            .select("full_name, email, city, phone")  # לא שולפים password_hash
+            .select("full_name, email, city, phone")
             .eq("id", current_user_id)
             .single()
             .execute()
         )
         data = result.data
         if not data:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="לא נמצא פרופיל עבור המשתמש המחובר.",
-            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="לא נמצא פרופיל עבור המשתמש המחובר.")
 
         return ProfileResponse(
             full_name=data.get("full_name") or "",
@@ -1143,10 +1049,7 @@ def get_my_profile(current_user_id: int = Depends(real_user_id)):
         raise
     except Exception as e:
         logging.error(f"❌ GET /api/profile failed for user_id={current_user_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="אירעה שגיאה בטעינת פרטי הפרופיל. נסו שוב.",
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="אירעה שגיאה בטעינת פרטי הפרופיל. נסו שוב.")
 
 
 # ---------------------------------------------------------
@@ -1159,7 +1062,6 @@ def update_my_profile(
 ):
     cleaned = validate_profile_data(payload)
 
-    # בדיקת כפילות אימייל מול משתמשים אחרים
     try:
         existing_email_res = (
             supabase.table("users")
@@ -1170,30 +1072,15 @@ def update_my_profile(
         )
     except Exception as e:
         logging.error(f"❌ PATCH /api/profile - check email failed for user_id={current_user_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="אירעה שגיאה בבדיקת האימייל. נסו שוב.",
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="אירעה שגיאה בבדיקת האימייל. נסו שוב.")
 
     if existing_email_res.data:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail='כתובת הדוא"ל שהוזנה כבר רשומה למשתמש אחר במערכת.',
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='כתובת הדוא"ל שהוזנה כבר רשומה למשתמש אחר במערכת.')
 
-    # עדכון השדות המותרים בלבד בטבלת users
     try:
-        update_res = (
-            supabase.table("users")
-            .update(cleaned)
-            .eq("id", current_user_id)
-            .execute()
-        )
+        update_res = supabase.table("users").update(cleaned).eq("id", current_user_id).execute()
         if not update_res.data:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="לא ניתן לשמור את השינויים כרגע.",
-            )
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="לא ניתן לשמור את השינויים כרגע.")
 
         updated = update_res.data[0]
         with sessions_lock:
@@ -1212,14 +1099,10 @@ def update_my_profile(
     except Exception as exc:
         logging.error(f"❌ PATCH /api/profile - update failed for user_id={current_user_id}: {exc}", exc_info=True)
         if "duplicate key" in str(exc).lower():
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail='כתובת הדוא"ל שהוזנה כבר רשומה למשתמש אחר במערכת.',
-            )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="אירעה שגיאה בשמירת פרטי הפרופיל. נסו שוב.",
-        )
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='כתובת הדוא"ל שהוזנה כבר רשומה למשתמש אחר במערכת.')
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="אירעה שגיאה בשמירת פרטי הפרופיל. נסו שוב.")
+
+
 # ---------------------------------------------------------
 # POST /api/trips/plan — יצירת מסלול טיול מבוסס AI (US24 + US31 Task 2)
 # ---------------------------------------------------------
@@ -1228,15 +1111,11 @@ def plan_trip_with_ai(
     payload: TripPlanRequest,
     auth=Depends(authenticated),
 ):
-    # התחלת מדידת זמן יצירת המסלול (Task 1)
     start_time = time.perf_counter()
 
     destination = payload.destination.strip()
     if len(destination) < 2:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="נא להזין יעד תקין לטיול.",
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="נא להזין יעד תקין לטיול.")
 
     if payload.use_profile_preferences or payload.preferences is None:
         data = load_preferences(auth[1]).model_dump()
@@ -1245,12 +1124,9 @@ def plan_trip_with_ai(
     else:
         prefs = payload.preferences
 
-    # ניסיון יצירת מסלול באמצעות AI
-    ai_succeeded = False
     raw_stops = None
 
     try:
-        # בדיקת זמינות AI
         if not genai:
             raise ImportError("Gemini library not available")
         if not GEMINI_API_KEY:
@@ -1298,7 +1174,6 @@ def plan_trip_with_ai(
 }}
 """
 
-        # לולאת ניסיונות חוזרים
         for attempt in range(3):
             try:
                 client = genai.Client(api_key=GEMINI_API_KEY)
@@ -1316,7 +1191,6 @@ def plan_trip_with_ai(
                 parsed = json.loads(raw_text)
                 raw_stops = parsed.get("stops", [])
                 if raw_stops:
-                    ai_succeeded = True
                     break
             except (json.JSONDecodeError, KeyError) as parse_error:
                 logging.warning(f"Gemini attempt {attempt + 1} - parsing error: {type(parse_error).__name__}")
@@ -1329,7 +1203,6 @@ def plan_trip_with_ai(
         if not raw_stops:
             raise RuntimeError("AI returned no valid stops after 3 attempts")
 
-        # הצלחה - עיבוד נתונים מ-AI
         stops, warning = _post_process_and_validate_stops(
             raw_stops=raw_stops,
             duration_value=payload.duration_value,
@@ -1338,10 +1211,20 @@ def plan_trip_with_ai(
             transport=prefs.transport,
         )
 
-        # חישוב זמן יצירת המסלול
         generation_time = round(time.perf_counter() - start_time, 2)
+        user_id = auth[1].get("user_id")
+        trip_id = _save_planned_trip_to_db(
+            user_id=user_id,
+            destination=destination,
+            duration_value=payload.duration_value,
+            duration_unit=payload.duration_unit,
+            transport=prefs.transport,
+            stops=stops,
+            is_fallback=False,
+        )
 
         return TripPlanResponse(
+            trip_id=trip_id,
             destination=destination,
             duration_value=payload.duration_value,
             duration_unit=payload.duration_unit,
@@ -1353,11 +1236,9 @@ def plan_trip_with_ai(
         )
 
     except (ImportError, ValueError, RuntimeError) as expected_ai_error:
-        # שגיאות צפויות של AI - מעבר ל-fallback
         logging.info(f"AI_UNAVAILABLE: {type(expected_ai_error).__name__} - {expected_ai_error}")
 
     except Exception as unexpected_error:
-        # שגיאה בלתי צפויה - לוג מפורט ללא חשיפה למשתמש
         logging.error(f"UNEXPECTED_ERROR_IN_AI_PLANNING: {type(unexpected_error).__name__}", exc_info=True)
 
     # ═══════════════════════════════════════════════════════════
@@ -1373,8 +1254,19 @@ def plan_trip_with_ai(
             prefs=prefs,
         )
         generation_time = round(time.perf_counter() - start_time, 2)
+        user_id = auth[1].get("user_id")
+        trip_id = _save_planned_trip_to_db(
+            user_id=user_id,
+            destination=destination,
+            duration_value=payload.duration_value,
+            duration_unit=payload.duration_unit,
+            transport=prefs.transport,
+            stops=fallback_stops,
+            is_fallback=True,
+        )
 
         return TripPlanResponse(
+            trip_id=trip_id,
             destination=destination,
             duration_value=payload.duration_value,
             duration_unit=payload.duration_unit,
@@ -1385,12 +1277,10 @@ def plan_trip_with_ai(
             is_fallback=True,
         )
 
-    except HTTPException as known_fallback_error:
-        # יעד לא נמצא - העברה ללקוח (הודעה ידידותית כבר ב-HTTPException)
+    except HTTPException:
         raise
 
     except Exception as fallback_error:
-        # כשל טכני ב-fallback - לוג מפורט ללא חשיפה
         logging.error(f"FALLBACK_MECHANISM_FAILED: {type(fallback_error).__name__}", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -1412,3 +1302,6 @@ def hello(name: str):
 
 from preferences import router as preferences_router
 app.include_router(preferences_router)
+
+from reviews import router as reviews_router
+app.include_router(reviews_router)

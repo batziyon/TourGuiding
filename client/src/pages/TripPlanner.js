@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api, clearSession, getUser } from "../auth";
+import TripReviews from "../components/TripReviews";
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8000";
 
@@ -60,6 +61,7 @@ export default function TripPlanner() {
   };
 
   const getDraftKey = (userId) => `tripPlannerDraft_user_${userId}`;
+  const getLastPlanKey = (userId) => `lastPlanResult_user_${userId}`;
 
   const saveDraft = () => {
     try {
@@ -112,10 +114,12 @@ export default function TripPlanner() {
       }
 
       // Validation 3 - בדיקת שלמות הנתונים
-      if (typeof draft.destination !== 'string' ||
-          typeof draft.durationValue !== 'number' ||
-          !draft.durationUnit ||
-          !draft.startTime) {
+      if (
+        typeof draft.destination !== "string" ||
+        typeof draft.durationValue !== "number" ||
+        !draft.durationUnit ||
+        !draft.startTime
+      ) {
         console.warn("Draft data corrupted, ignoring");
         localStorage.removeItem(key);
         return null;
@@ -141,6 +145,29 @@ export default function TripPlanner() {
     }
   };
 
+  const persistLastPlan = (data) => {
+    try {
+      const userId = getUserId();
+      if (!userId || !data) return;
+      sessionStorage.setItem(getLastPlanKey(userId), JSON.stringify(data));
+    } catch (error) {
+      console.warn("Failed to persist last plan:", error);
+    }
+  };
+
+  const restoreLastPlan = () => {
+    try {
+      const userId = getUserId();
+      if (!userId) return null;
+      const stored = sessionStorage.getItem(getLastPlanKey(userId));
+      if (!stored) return null;
+      return JSON.parse(stored);
+    } catch (error) {
+      console.warn("Failed to restore last plan:", error);
+      return null;
+    }
+  };
+
   const getToken = () => getUser()?.token || "";
 
   useEffect(() => {
@@ -159,15 +186,29 @@ export default function TripPlanner() {
       }
     }
 
+    // שחזור המסלול האחרון כדי ש-trip_id והביקורות יישארו אחרי רענון (F5)
+    const savedPlan = restoreLastPlan();
+    if (savedPlan && Array.isArray(savedPlan.stops)) {
+      setPlanResult(savedPlan);
+      setSelectedStopOrder(savedPlan.stops?.[0]?.order || null);
+    }
+
     // טעינת העדפות מהפרופיל - שימוש ב-api() helper מ-auth.js
     const fetchPreferences = async () => {
       const token = getToken();
-      if (!token) { clearSession(); window.location.replace("/login"); return; }
+      if (!token) {
+        clearSession();
+        window.location.replace("/login");
+        return;
+      }
       try {
         const data = await api("/preferences");
 
         // נרמול trip_type/tripType
-        const normalized = {...data, trip_type: data.tripType || data.trip_type || "עצמאי"};
+        const normalized = {
+          ...data,
+          trip_type: data.tripType || data.trip_type || "עצמאי",
+        };
 
         // עדכון profilePrefs מהשרת (תמיד)
         setProfilePrefs(normalized);
@@ -176,7 +217,6 @@ export default function TripPlanner() {
         if (!draft || draft.useProfilePrefs) {
           setTempPrefs(normalized);
         }
-        // אחרת: tempPrefs נשאר מהטיוטה
 
         setPreferencesReady(true);
       } catch (err) {
@@ -195,7 +235,15 @@ export default function TripPlanner() {
     if (isDraftRestored) {
       saveDraft();
     }
-  }, [destination, durationValue, durationUnit, startTime, useProfilePrefs, tempPrefs, isDraftRestored]);
+  }, [
+    destination,
+    durationValue,
+    durationUnit,
+    startTime,
+    useProfilePrefs,
+    tempPrefs,
+    isDraftRestored,
+  ]);
 
   const toggleInterest = (interest) => {
     setTempPrefs((prev) => {
@@ -208,6 +256,7 @@ export default function TripPlanner() {
       };
     });
   };
+
   const handlePlanTrip = async (e) => {
     if (e) e.preventDefault();
 
@@ -223,7 +272,6 @@ export default function TripPlanner() {
     }
 
     setError("");
-    // Task 3: לא מוחקים את planResult כדי לשמר מסלול קיים במקרה של כישלון
 
     if (!destination.trim() || destination.trim().length < 2) {
       setError("נא להזין יעד לטיול (לפחות 2 תווים).");
@@ -269,7 +317,6 @@ export default function TripPlanner() {
         throw new Error("פג תוקף ההתחברות (השרת הופעל מחדש). נא להתחבר שוב.");
       }
 
-      // Task 6: טיפול בקודי שגיאה ספציפיים
       if (res.status === 429) {
         throw new Error("קיבלת יותר מדי בקשות. אנא המתיני 30 שניות ונסי שוב.");
       }
@@ -285,57 +332,56 @@ export default function TripPlanner() {
       // Task 3: עדכון planResult רק בהצלחה (AI או Fallback)
       setPlanResult(data);
       setSelectedStopOrder(data.stops?.[0]?.order || null);
+      persistLastPlan(data);
 
       // Task 4: מחיקת טיוטה רק אחרי קבלת מסלול תקין (AI או Fallback)
       clearDraft();
-
     } catch (err) {
-      // Task 3: במקרה של כישלון, planResult נשאר ללא שינוי
-      // Task 4: במקרה של כישלון, הטיוטה נשארת שמורה (לא נוגעים ב-clearDraft)
-      // Task 5: הודעות שגיאה ברורות וידידותיות
       if (err.message === "Failed to fetch") {
-        setError("לא ניתן להתחבר לשירות כרגע. אנא בדקי את החיבור לאינטרנט ונסי שוב.");
+        setError(
+          "לא ניתן להתחבר לשירות כרגע. אנא בדקי את החיבור לאינטרנט ונסי שוב."
+        );
       } else {
-        setError(err.message || "אירעה שגיאה בעת יצירת המסלול. אנא נסי שוב או בחרי יעד אחר.");
+        setError(
+          err.message ||
+            "אירעה שגיאה בעת יצירת המסלול. אנא נסי שוב או בחרי יעד אחר."
+        );
       }
-      throw err; // Task 6: זריקת השגיאה כדי שהרובע החיצוני יוכל לטפל
+      throw err;
     } finally {
       setIsLoading(false);
-      // Task 6: שחרור נעילה בכל מקרה
       activeRequestRef.current = null;
     }
   };
 
   // Task 6: פונקציה לניסיון חוזר אוטומטי על שגיאות תקשורת זמניות
   const handlePlanTripWithRetry = async (e, retryCount = 0) => {
-    const MAX_RETRIES = 1; // ניסיון חוזר אחד נוסף בלבד (סה"כ 2 ניסיונות)
+    const MAX_RETRIES = 1;
 
     try {
       await handlePlanTrip(e);
     } catch (err) {
-      // Retry רק על network errors זמניות, לא על validation/auth/client errors
-      const isNetworkError = err.message === "לא ניתן להתחבר לשירות כרגע. אנא בדקי את החיבור לאינטרנט ונסי שוב.";
+      const isNetworkError =
+        err.message ===
+        "לא ניתן להתחבר לשירות כרגע. אנא בדקי את החיבור לאינטרנט ונסי שוב.";
       const isServerError = err.message.includes("השרת נתקל בבעיה זמנית");
-      const shouldRetry = (isNetworkError || isServerError) && retryCount < MAX_RETRIES;
+      const shouldRetry =
+        (isNetworkError || isServerError) && retryCount < MAX_RETRIES;
 
       if (shouldRetry) {
-        // הודעת ביניים למשתמש
         setError(`מנסה שוב... (ניסיון ${retryCount + 2} מתוך 2)`);
-
-        // המתנה קצרה לפני ניסיון חוזר (1.5 שניות)
-        await new Promise(resolve => setTimeout(resolve, 1500));
-
-        // ניסיון חוזר
+        await new Promise((resolve) => setTimeout(resolve, 1500));
         return handlePlanTripWithRetry(null, retryCount + 1);
       }
-
-      // אם לא צריך retry או אם המקסימום הושג - השגיאה כבר מוצגת ב-handlePlanTrip
     }
   };
 
   const selectedStop =
     planResult?.stops?.find((s) => s.order === selectedStopOrder) ||
     planResult?.stops?.[0];
+
+  const currentTripId =
+    planResult?.trip_id ?? planResult?.tripId ?? planResult?.id ?? null;
 
   return (
     <div style={styles.page}>
@@ -526,18 +572,16 @@ export default function TripPlanner() {
 
         {planResult && (
           <div style={styles.resultsGrid}>
-            {/* Task 5: הודעת Fallback משופרת - ברורה ומנחה */}
             {planResult.is_fallback && (
               <div style={styles.fallbackWarningBox}>
                 <strong>⚠️ שירות ה-AI אינו זמין כרגע</strong>
-                <p style={{margin: "4px 0 0 0", fontSize: "13px"}}>
-                  המסלול נוצר מתוך מאגר מידע מקומי מאומת.
-                  ניתן לנסות שוב מאוחר יותר לקבלת המלצות מותאמות אישית באמצעות AI.
+                <p style={{ margin: "4px 0 0 0", fontSize: "13px" }}>
+                  המסלול נוצר מתוך מאגר מידע מקומי מאומת. ניתן לנסות שוב
+                  מאוחר יותר לקבלת המלצות מותאמות אישית באמצעות AI.
                 </p>
               </div>
             )}
 
-            {/* שמירה על info box מ-Task 1 */}
             {planResult.generation_time_seconds && (
               <div style={styles.aiInfoBox}>
                 ⚡ המסלול נוצר תוך {planResult.generation_time_seconds} שניות
@@ -612,6 +656,16 @@ export default function TripPlanner() {
                 <p>אין תחנות להצגה על המפה.</p>
               )}
             </div>
+
+            {currentTripId && (
+                <div style={{ ...styles.card, gridColumn: "1 / -1" }}>
+                  <TripReviews
+                    tripId={currentTripId}
+                    destination={planResult.destination}
+                  />
+                </div>
+              )}
+
           </div>
         )}
       </div>
