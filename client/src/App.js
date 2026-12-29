@@ -17,14 +17,55 @@ function Protected({ children }) {
 function App() {
   return (
     <Routes>
-      <Route path="/" element={<Navigate to="/login" />} />
+      <Route path="/" element={<Navigate to="/login" replace />} />
+
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
-      <Route path="/preferences" element={<Protected><InitialPreferences /></Protected>} />
-      <Route path="/home" element={<Protected><Home /></Protected>} />
-      <Route path="/profile" element={<Protected><Profile /></Protected>} />
-      <Route path="/personal-details" element={<Protected><PersonalDetails /></Protected>} />
-      <Route path="/plan" element={<Protected><TripPlanner /></Protected>} />
+
+      <Route
+        path="/preferences"
+        element={
+          <Protected>
+            <InitialPreferences />
+          </Protected>
+        }
+      />
+
+      <Route
+        path="/home"
+        element={
+          <Protected>
+            <Home />
+          </Protected>
+        }
+      />
+
+      <Route
+        path="/profile"
+        element={
+          <Protected>
+            <Profile />
+          </Protected>
+        }
+      />
+
+      <Route
+        path="/personal-details"
+        element={
+          <Protected>
+            <PersonalDetails />
+          </Protected>
+        }
+      />
+
+      <Route
+        path="/plan"
+        element={
+          <Protected>
+            <TripPlanner />
+          </Protected>
+        }
+      />
     </Routes>
   );
 }

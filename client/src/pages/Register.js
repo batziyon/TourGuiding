@@ -9,13 +9,27 @@ export default function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-
   const [loading, setLoading] = useState(false);
-  const handleRegister = async (e) => {
-    setError("");
-    e.preventDefault();
 
-    if (!fullName.trim() || !email.trim() || !password) {
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setError("");
+
+    const trimmedName = fullName.trim();
+
+    if (!trimmedName) {
+      setError("יש להזין שם מלא");
+      return;
+    }
+
+    const nameWords = trimmedName.split(/\s+/);
+
+    if (nameWords.length < 2) {
+      setError("השם המלא חייב להכיל לפחות שתי מילים (שם פרטי ושם משפחה)");
+      return;
+    }
+
+    if (!email.trim() || !password) {
       setError("יש למלא את כל השדות");
       return;
     }
@@ -32,13 +46,28 @@ export default function Register() {
 
     setLoading(true);
     try {
-      await api("/register", { method:"POST", authenticated:false,
-        body:JSON.stringify({full_name:fullName.trim(),email:email.trim().toLowerCase(),password}) });
-      saveSession(await api("/login", { method:"POST", authenticated:false,
-        body:JSON.stringify({email:email.trim().toLowerCase(),password}) }));
+      await api("/register", {
+        method: "POST",
+        authenticated: false,
+        body: JSON.stringify({
+          full_name: fullName.trim(),
+          email: email.trim().toLowerCase(),
+          password
+        })
+      });
+      saveSession(
+        await api("/login", {
+          method: "POST",
+          authenticated: false,
+          body: JSON.stringify({ email: email.trim().toLowerCase(), password })
+        })
+      );
       navigate("/preferences");
-    } catch(err) { setError(err.message); }
-    finally { setLoading(false); }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -49,7 +78,7 @@ export default function Register() {
 
         <input
           style={styles.input}
-          placeholder="שם מלא"
+          placeholder="שם מלא (שם פרטי ושם משפחה)"
           value={fullName}
           onChange={(e) => setFullName(e.target.value)}
         />

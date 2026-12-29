@@ -15,13 +15,30 @@ export default function InitialPreferences() {
     accessibility: "ללא דרישות מיוחדות"
   });
 
+  const [ready, setReady] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api("/preferences")
+      .then((data) => {
+        setPreferences(data);
+        setReady(true);
+      })
+      .catch((err) => setError(err.message));
+  }, []);
+
   const interestsList = [
     "טבע ונופים",
     "היסטוריה",
     "תרבות",
     "אוכל",
     "אטרקציות",
-    "קניות", "ארכיאולוגיה", "נקודות תצפית", "משפחות וילדים", "חיי לילה וברים"
+    "קניות",
+    "ארכיאולוגיה",
+    "נקודות תצפית",
+    "משפחות וילדים",
+    "חיי לילה וברים"
   ];
 
   const toggleInterest = (interest) => {
@@ -40,24 +57,26 @@ export default function InitialPreferences() {
     }));
   };
 
-  const [ready, setReady] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    api("/preferences").then(data => {setPreferences(data); setReady(true);})
-      .catch(err => setError(err.message));
-  }, []);
   const handleContinue = async () => {
     if (preferences.interests.length < 1 || preferences.interests.length > 5) {
-      setError("יש לבחור בין תחום עניין אחד לחמישה"); return;
+      setError("יש לבחור בין תחום עניין אחד לחמישה");
+      return;
     }
-    setSaving(true); setError("");
+    setSaving(true);
+    setError("");
     try {
-      await api("/preferences", { method:"PUT", body:JSON.stringify(preferences) });
+      await api("/preferences", {
+        method: "PUT",
+        body: JSON.stringify(preferences)
+      });
       navigate("/home");
-    } catch(err) { setError(err.message); }
-    finally { setSaving(false); }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
   };
+
   if (!ready) return <p role="status">{error || "טוען העדפות..."}</p>;
 
   return (
@@ -67,13 +86,27 @@ export default function InitialPreferences() {
         <p>נרצה להתאים לכם טיולים לפי ההעדפות האישיות שלכם</p>
 
         <label>סוג הטיול</label>
-        <select style={styles.input} value={preferences.tripType} onChange={e => updateField("tripType", e.target.value)}>
-          {["עצמאי","זוגי","משפחתי","קבוצתי"].map(v => <option key={v}>{v}</option>)}
+        <select
+          style={styles.input}
+          value={preferences.tripType}
+          onChange={(e) => updateField("tripType", e.target.value)}
+        >
+          {["עצמאי", "זוגי", "משפחתי", "קבוצתי"].map((v) => (
+            <option key={v}>{v}</option>
+          ))}
         </select>
+
         <label>רמת קושי</label>
-        <select style={styles.input} value={preferences.difficulty} onChange={e => updateField("difficulty", e.target.value)}>
-          {["קל","בינוני","קשה"].map(v => <option key={v}>{v}</option>)}
+        <select
+          style={styles.input}
+          value={preferences.difficulty}
+          onChange={(e) => updateField("difficulty", e.target.value)}
+        >
+          {["קל", "בינוני", "קשה"].map((v) => (
+            <option key={v}>{v}</option>
+          ))}
         </select>
+
         <label>קצב הטיול</label>
         <select
           style={styles.input}
@@ -94,7 +127,8 @@ export default function InitialPreferences() {
                 checked={preferences.interests.includes(interest)}
                 onChange={() => toggleInterest(interest)}
               />
-              {" "}{interest}
+              {" "}
+              {interest}
             </label>
           ))}
         </div>
@@ -134,7 +168,12 @@ export default function InitialPreferences() {
         </select>
 
         {error && <p role="alert">{error}</p>}
-        <button style={styles.button} disabled={saving} onClick={handleContinue}>
+
+        <button
+          style={styles.button}
+          disabled={saving}
+          onClick={handleContinue}
+        >
           שמירת העדפות והמשך
         </button>
       </div>

@@ -16,13 +16,22 @@ export default function Login() {
     api("/demo/status", { authenticated: false }).then(data => setDemoEnabled(data.enabled)).catch(() => {});
   }, []);
 
-  const handleDemo = async profile => {
-    setLoading(true); setError("");
+  const handleDemo = async (profile) => {
+    setLoading(true);
+    setError("");
     try {
-      saveSession(await api("/demo/login?profile=" + profile, { method:"POST", authenticated:false }));
-      navigate("/home", { replace:true });
-    } catch (err) { setError(err.message); }
-    finally { setLoading(false); }
+      saveSession(
+        await api("/demo/login?profile=" + profile, {
+          method: "POST",
+          authenticated: false
+        })
+      );
+      navigate("/home", { replace: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleLogin = async e => {
