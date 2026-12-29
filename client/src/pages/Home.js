@@ -1,39 +1,55 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { api, clearSession, beginTrip } from "../auth";
 import { Link, useNavigate } from "react-router-dom";
 
 export default function Home() {
   const navigate = useNavigate();
 
-  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
-
-  const logout = () => {
-    sessionStorage.clear();
-    navigate("/login");
+  const [user, setUser] = useState(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api("/me").then(setUser).catch(err => setError(err.message)); }, []);
+  const logout = async () => {
+    setBusy(true); setError("");
+    try {
+      await api("/logout", { method: "POST" });
+      clearSession();
+      navigate("/login", { replace: true });
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
   };
+  const startTrip = async () => {
+    setBusy(true); setError(""); setMessage("");
+    try { await beginTrip(); navigate("/plan"); }
+    catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+  if (!user) return <p role="status">{error || "טוען..."}</p>;
 
   return (
     <div style={styles.page}>
       <header style={styles.header}>
         <h2>TourGuiding</h2>
         <nav>
-          <Link to="/plan">תכנון מסלול AI</Link>
           <Link to="/profile">הפרופיל שלי</Link>
           {" | "}
-          <button onClick={logout} style={styles.logout}>
+          <button onClick={logout} disabled={busy} style={styles.logout}>
             התנתקות
           </button>
         </nav>
       </header>
 
       <main style={styles.content}>
-        <h1>שלום {user.fullName || user.email || "אורח"}!</h1>
-        <p>ברוכים הבאים ל-TourGuiding</p>
+        <section style={styles.hero}><h1>משתמש יקר שלום, לאן נוסעים היום?</h1><p>שלום {user.fullName || user.email || "אורח"}</p><p>מתכנן הטיולים החכם שלכם מבוסס AI</p></section>
+        {error && <p role="alert">{error}</p>}
+        {message && <p role="status">{message}</p>}
 
         <div style={styles.grid}>
           <div style={styles.tile}>
             <h3>תכנון טיול חדש</h3>
             <p>צרו מסלול טיול מותאם אישית</p>
-            <button style={styles.button} onClick={() => navigate("/plan")}>
+            <button style={styles.button} disabled={busy} onClick={startTrip}>
               לתכנון טיול
             </button>
           </div>
@@ -75,6 +91,7 @@ const styles = {
     padding: "50px",
     textAlign: "center"
   },
+  hero: { background: "linear-gradient(130deg,#a83b1c,#d3910e)", color: "white", padding: "32px", borderRadius: 20, textAlign: "right" },
   grid: {
     display: "grid",
     gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
@@ -88,7 +105,7 @@ const styles = {
     boxShadow: "0 4px 15px #0001"
   },
   button: {
-    background: "#2563eb",
+    background: "#ad4f15",
     color: "white",
     border: "none",
     padding: "12px 20px",
@@ -98,7 +115,7 @@ const styles = {
   logout: {
     border: "none",
     background: "none",
-    color: "#2563eb",
+    color: "#ad4f15",
     cursor: "pointer"
   }
 };

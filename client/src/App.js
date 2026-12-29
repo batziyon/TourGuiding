@@ -1,4 +1,3 @@
-
 import React from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 
@@ -7,16 +6,12 @@ import Register from "./pages/Register";
 import InitialPreferences from "./pages/InitialPreferences";
 import Home from "./pages/Home";
 import Profile from "./pages/Profile";
+import PersonalDetails from "./pages/PersonalDetails";
 import TripPlanner from "./pages/TripPlanner";
+import { hasSession } from "./auth";
 
 function Protected({ children }) {
-  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
-
-  if (!user || !user.token) {
-    return <Navigate to="/login" replace />;
-  }
-
-  return children;
+  return hasSession() ? children : <Navigate to="/login" replace />;
 }
 
 function App() {
@@ -50,6 +45,15 @@ function App() {
         element={
           <Protected>
             <Profile />
+          </Protected>
+        }
+      />
+
+      <Route
+        path="/personal-details"
+        element={
+          <Protected>
+            <PersonalDetails />
           </Protected>
         }
       />

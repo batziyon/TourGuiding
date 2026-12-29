@@ -1,0 +1,8 @@
+services:
+  tests:
+    build:
+      context: .
+      dockerfile: e2e/Dockerfile
+    network_mode: none
+    init: true
+    shm_size: 1gb

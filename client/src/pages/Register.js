@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { api, saveSession } from "../auth";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -8,6 +9,7 @@ export default function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const handleRegister = async (e) => {
     e.preventDefault();
@@ -42,33 +44,29 @@ export default function Register() {
       return;
     }
 
+    setLoading(true);
     try {
-      const response = await fetch("http://localhost:8000/api/register", {
+      await api("/register", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        authenticated: false,
         body: JSON.stringify({
-          full_name: nameWords.join(" "),
+          full_name: fullName.trim(),
           email: email.trim().toLowerCase(),
-          password: password
+          password
         })
       });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.detail || "ההרשמה נכשלה, נסו שוב");
-      }
-
-      sessionStorage.setItem("user", JSON.stringify({
-        fullName: nameWords.join(" "),
-        email: email.trim().toLowerCase(),
-        userId: data.user_id,
-        token: data.token
-      }));
-
+      saveSession(
+        await api("/login", {
+          method: "POST",
+          authenticated: false,
+          body: JSON.stringify({ email: email.trim().toLowerCase(), password })
+        })
+      );
       navigate("/preferences");
     } catch (err) {
-      setError(err.message || "שגיאה בהרשמה");
+      setError(err.message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -103,7 +101,7 @@ export default function Register() {
 
         {error && <p style={{ color: "red" }}>{error}</p>}
 
-        <button style={styles.button}>הרשמה</button>
+        <button style={styles.button} disabled={loading}>{loading ? "נרשם..." : "הרשמה"}</button>
 
         <p>
           כבר רשומים?
