@@ -1,0 +1,23 @@
+# Sprint 2 — US35 & US41 (Adi)
+
+## Implementation
+- US35: choose a stop, request nearby suggestions, filter for trip-specific interests, difficulty and accessibility (where specified), choose a replacement, or cancel. Local candidates use a distance radius; Gemini suggestions are explicitly labelled unverified. No-match and request failures do not change the draft.
+- US41: add a suggested stop, filter by day, reorder within a day or move a stop to another day, confirm deletion, recalculate arrival and transfer estimates, update the map/route overview, save and reopen a private trip with the same account. Travel estimates are not real-time navigation.
+- A draft is separate from the stored version; a failed or stale save does not overwrite it. Only a registered owner can save or reopen a private route.
+- US68 compatibility: builds on main after Sari's merged PR #6. The existing trips primary key and review foreign keys are preserved. The existing reviews router and TripReviews component were not changed. The is_public flag defaults to false for US73, and a route edit does not change publication status.
+
+## Installation / deployment gate
+1. In a staging Supabase project, check that migrations 004_trip_reviews.sql and 005_trips.sql are present.
+2. Verify the application backend uses a server-only Supabase service_role credential. Do not expose it to React or commit it. The app uses its own bearer sessions, not Supabase Auth; granting direct access to anon/authenticated would bypass ownership.
+3. Apply 006_route_editor.sql in staging. It adds fields and indexes, preserves existing rows and review references, and restricts direct database access to the server. Check planning/reviews/save with the actual staging database before applying to production. Never run a migration against production without team approval.
+4. Rebuild client/server. Install updated server requirements (including PyJWT, already imported in main).
+
+## Verification (29.12.2026)
+- React optimized production build: passed.
+- node --test client/tests/routeEditor.test.mjs: 4/4 passed.
+- python -m unittest discover -s server/tests -v: 18/20 passed, including all 6 new tests. Two legacy fallback tests already fail on the unchanged main baseline (12/14 passed): they expect error codes 502/503, but current main returns a successful local fallback (200).
+- python e2e/test_route_editor_http.py: passed with the actual FastAPI app, isolated Supabase/Gemini fixtures, login, plan, review, replacement, save, simulated DB failure, re-login, and account isolation.
+- Browser E2E not executed successfully: the local Chromium executable is missing. Live external Gemini/Supabase and provider navigation were not tested.
+- Before merging: verify the migration and credentials on staging, manually check all UI actions/OSM map, confirm Sari's reviews, and review the known main regression expectations with the team.
+
+No production data was written. No live DB migration or main merge was performed.
