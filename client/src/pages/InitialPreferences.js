@@ -2,19 +2,23 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../auth";
 
+const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:8000";
+const MAX_INTERESTS = 5;
+
+const DEFAULT_PREFERENCES = {
+  tripType: "עצמאי",
+  difficulty: "בינוני",
+  pace: "בינוני",
+  interests: [],
+  transport: "רכב",
+  budget: "בינוני",
+  accessibility: "ללא דרישות מיוחדות"
+};
+
 export default function InitialPreferences() {
   const navigate = useNavigate();
 
-  const [preferences, setPreferences] = useState({
-    tripType: "עצמאי",
-    difficulty: "בינוני",
-    pace: "בינוני",
-    interests: [],
-    transport: "רכב",
-    budget: "בינוני",
-    accessibility: "ללא דרישות מיוחדות"
-  });
-
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -22,10 +26,17 @@ export default function InitialPreferences() {
   useEffect(() => {
     api("/preferences")
       .then((data) => {
-        setPreferences(data);
+        setPreferences((prev) => ({
+          ...prev,
+          ...(data || {}),
+          interests: Array.isArray(data?.interests) ? data.interests : prev.interests
+        }));
         setReady(true);
       })
-      .catch((err) => setError(err.message));
+      .catch((err) => {
+        setError(err.message);
+        setReady(true);
+      });
   }, []);
 
   const interestsList = [
@@ -42,15 +53,28 @@ export default function InitialPreferences() {
   ];
 
   const toggleInterest = (interest) => {
-    setPreferences((prev) => ({
-      ...prev,
-      interests: prev.interests.includes(interest)
-        ? prev.interests.filter((item) => item !== interest)
-        : [...prev.interests, interest]
-    }));
+    setError("");
+    setPreferences((prev) => {
+      const exists = prev.interests.includes(interest);
+      if (exists) {
+        return {
+          ...prev,
+          interests: prev.interests.filter((item) => item !== interest)
+        };
+      }
+      if (prev.interests.length >= MAX_INTERESTS) {
+        setError(`ניתן לבחור עד ${MAX_INTERESTS} תחומי עניין בלבד.`);
+        return prev;
+      }
+      return {
+        ...prev,
+        interests: [...prev.interests, interest]
+      };
+    });
   };
 
   const updateField = (field, value) => {
+    setError("");
     setPreferences((prev) => ({
       ...prev,
       [field]: value
@@ -58,20 +82,51 @@ export default function InitialPreferences() {
   };
 
   const handleContinue = async () => {
-    if (preferences.interests.length < 1 || preferences.interests.length > 5) {
-      setError("יש לבחור בין תחום עניין אחד לחמישה");
+    if (preferences.interests.length < 1 || preferences.interests.length > MAX_INTERESTS) {
+      setError(`יש לבחור בין תחום עניין אחד ל-${MAX_INTERESTS}.`);
       return;
     }
+
     setSaving(true);
     setError("");
+
+    const token =
+      sessionStorage.getItem("token") || localStorage.getItem("token");
+
     try {
-      await api("/preferences", {
+      const res = await fetch(`${API_BASE}/api/users/me/preferences`, {
         method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify(preferences)
       });
+
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || `שגיאת שרת (${res.status})`);
+      }
+
+      const savedData = await res.json().catch(() => null);
+      const row = Array.isArray(savedData?.data) ? savedData.data[0] : savedData;
+      const toStore = {
+        ...DEFAULT_PREFERENCES,
+        tripType: row?.tripType ?? preferences.tripType,
+        difficulty: row?.difficulty ?? preferences.difficulty,
+        pace: row?.pace ?? preferences.pace,
+        interests: Array.isArray(row?.interests)
+          ? row.interests
+          : preferences.interests,
+        transport: row?.transport ?? preferences.transport,
+        budget: row?.budget ?? preferences.budget,
+        accessibility: row?.accessibility ?? preferences.accessibility
+      };
+
+      sessionStorage.setItem("preferences", JSON.stringify(toStore));
       navigate("/home");
     } catch (err) {
-      setError(err.message);
+      setError(`השמירה בשרת נכשלה: ${err.message}`);
     } finally {
       setSaving(false);
     }
@@ -89,6 +144,7 @@ export default function InitialPreferences() {
         <select
           style={styles.input}
           value={preferences.tripType}
+          disabled={saving}
           onChange={(e) => updateField("tripType", e.target.value)}
         >
           {["עצמאי", "זוגי", "משפחתי", "קבוצתי"].map((v) => (
@@ -100,6 +156,7 @@ export default function InitialPreferences() {
         <select
           style={styles.input}
           value={preferences.difficulty}
+          disabled={saving}
           onChange={(e) => updateField("difficulty", e.target.value)}
         >
           {["קל", "בינוני", "קשה"].map((v) => (
@@ -111,6 +168,7 @@ export default function InitialPreferences() {
         <select
           style={styles.input}
           value={preferences.pace}
+          disabled={saving}
           onChange={(e) => updateField("pace", e.target.value)}
         >
           <option>רגוע</option>
@@ -125,6 +183,7 @@ export default function InitialPreferences() {
               <input
                 type="checkbox"
                 checked={preferences.interests.includes(interest)}
+                disabled={saving}
                 onChange={() => toggleInterest(interest)}
               />
               {" "}
@@ -137,6 +196,7 @@ export default function InitialPreferences() {
         <select
           style={styles.input}
           value={preferences.transport}
+          disabled={saving}
           onChange={(e) => updateField("transport", e.target.value)}
         >
           <option>רכב</option>
@@ -149,6 +209,7 @@ export default function InitialPreferences() {
         <select
           style={styles.input}
           value={preferences.budget}
+          disabled={saving}
           onChange={(e) => updateField("budget", e.target.value)}
         >
           <option>נמוך</option>
@@ -160,6 +221,7 @@ export default function InitialPreferences() {
         <select
           style={styles.input}
           value={preferences.accessibility}
+          disabled={saving}
           onChange={(e) => updateField("accessibility", e.target.value)}
         >
           <option>ללא דרישות מיוחדות</option>
@@ -167,14 +229,14 @@ export default function InitialPreferences() {
           <option>מסלולים קלים</option>
         </select>
 
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p role="alert" style={styles.error}>
+            {error}
+          </p>
+        )}
 
-        <button
-          style={styles.button}
-          disabled={saving}
-          onClick={handleContinue}
-        >
-          שמירת העדפות והמשך
+        <button style={styles.button} onClick={handleContinue} disabled={saving}>
+          {saving ? "שומר..." : "שמירת העדפות והמשך"}
         </button>
       </div>
     </div>
@@ -213,6 +275,11 @@ const styles = {
     gridTemplateColumns: "1fr 1fr",
     gap: "12px",
     margin: "15px 0 20px"
+  },
+  error: {
+    color: "#b91c1c",
+    marginTop: "8px",
+    fontSize: "14px"
   },
   button: {
     width: "100%",
