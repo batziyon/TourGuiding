@@ -1,10 +1,13 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { api } from "../auth";
 
 const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:8000";
 const MAX_INTERESTS = 5;
 
 const DEFAULT_PREFERENCES = {
+  tripType: "עצמאי",
+  difficulty: "בינוני",
   pace: "בינוני",
   interests: [],
   transport: "רכב",
@@ -16,8 +19,25 @@ export default function InitialPreferences() {
   const navigate = useNavigate();
 
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+  const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    api("/preferences")
+      .then((data) => {
+        setPreferences((prev) => ({
+          ...prev,
+          ...(data || {}),
+          interests: Array.isArray(data?.interests) ? data.interests : prev.interests
+        }));
+        setReady(true);
+      })
+      .catch((err) => {
+        setError(err.message);
+        setReady(true);
+      });
+  }, []);
 
   const interestsList = [
     "טבע ונופים",
@@ -25,7 +45,11 @@ export default function InitialPreferences() {
     "תרבות",
     "אוכל",
     "אטרקציות",
-    "קניות"
+    "קניות",
+    "ארכיאולוגיה",
+    "נקודות תצפית",
+    "משפחות וילדים",
+    "חיי לילה וברים"
   ];
 
   const toggleInterest = (interest) => {
@@ -58,8 +82,8 @@ export default function InitialPreferences() {
   };
 
   const handleContinue = async () => {
-    if (preferences.interests.length === 0) {
-      setError("יש לבחור לפחות תחום עניין אחד.");
+    if (preferences.interests.length < 1 || preferences.interests.length > MAX_INTERESTS) {
+      setError(`יש לבחור בין תחום עניין אחד ל-${MAX_INTERESTS}.`);
       return;
     }
 
@@ -87,6 +111,9 @@ export default function InitialPreferences() {
       const savedData = await res.json().catch(() => null);
       const row = Array.isArray(savedData?.data) ? savedData.data[0] : savedData;
       const toStore = {
+        ...DEFAULT_PREFERENCES,
+        tripType: row?.tripType ?? preferences.tripType,
+        difficulty: row?.difficulty ?? preferences.difficulty,
         pace: row?.pace ?? preferences.pace,
         interests: Array.isArray(row?.interests)
           ? row.interests
@@ -105,11 +132,37 @@ export default function InitialPreferences() {
     }
   };
 
+  if (!ready) return <p role="status">{error || "טוען העדפות..."}</p>;
+
   return (
     <div style={styles.page}>
       <div style={styles.card}>
         <h1>העדפות הטיול שלכם</h1>
         <p>נרצה להתאים לכם טיולים לפי ההעדפות האישיות שלכם</p>
+
+        <label>סוג הטיול</label>
+        <select
+          style={styles.input}
+          value={preferences.tripType}
+          disabled={saving}
+          onChange={(e) => updateField("tripType", e.target.value)}
+        >
+          {["עצמאי", "זוגי", "משפחתי", "קבוצתי"].map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
+
+        <label>רמת קושי</label>
+        <select
+          style={styles.input}
+          value={preferences.difficulty}
+          disabled={saving}
+          onChange={(e) => updateField("difficulty", e.target.value)}
+        >
+          {["קל", "בינוני", "קשה"].map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
 
         <label>קצב הטיול</label>
         <select
@@ -133,7 +186,8 @@ export default function InitialPreferences() {
                 disabled={saving}
                 onChange={() => toggleInterest(interest)}
               />
-              {" "}{interest}
+              {" "}
+              {interest}
             </label>
           ))}
         </div>
@@ -175,7 +229,11 @@ export default function InitialPreferences() {
           <option>מסלולים קלים</option>
         </select>
 
-        {error && <p style={styles.error}>{error}</p>}
+        {error && (
+          <p role="alert" style={styles.error}>
+            {error}
+          </p>
+        )}
 
         <button style={styles.button} onClick={handleContinue} disabled={saving}>
           {saving ? "שומר..." : "שמירת העדפות והמשך"}

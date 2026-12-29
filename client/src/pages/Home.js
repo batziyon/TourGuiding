@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { api, clearSession, beginTrip } from "../auth";
 import { Link, useNavigate } from "react-router-dom";
 
 const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:8000";
@@ -33,7 +34,11 @@ function buildUpdatedRouteSummary(trip) {
 
 export default function Home() {
   const navigate = useNavigate();
-  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
+
+  const [user, setUser] = useState(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
 
   // העדפות קבועות מהפרופיל / Supabase (לא משתנות כאן לעולם)
   const [savedPreferences, setSavedPreferences] = useState(() => {
@@ -63,6 +68,12 @@ export default function Home() {
   const [tempError, setTempError] = useState("");
   const [routeConfirmed, setRouteConfirmed] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
+
+  useEffect(() => {
+    api("/me")
+      .then(setUser)
+      .catch((err) => setError(err.message));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -104,7 +115,6 @@ export default function Home() {
     };
   }, []);
 
-  // תכנון טיול חדש תמיד משתמש בהעדפות הקבועות מהפרופיל
   const openNewTripWithProfileDefaults = () => {
     setNewTripError("");
     setStatusMessage("");
@@ -154,7 +164,6 @@ export default function Home() {
     );
   };
 
-  // פתיחת עריכה זמנית מתוך הטיול הפעיל
   const openTempEditModal = () => {
     if (!activeTrip) return;
     setTempError("");
@@ -167,7 +176,6 @@ export default function Home() {
     setShowTempEdit(true);
   };
 
-  // אישור העדכון הזמני (בלי לשנות את savedPreferences או לשלוח PUT)
   const handleConfirmTempUpdate = (e) => {
     e.preventDefault();
     setTempError("");
@@ -206,7 +214,6 @@ export default function Home() {
     );
   };
 
-  // ביטול משאיר את המסלול הקודם בדיוק כפי שהיה
   const handleCancelTempEdit = () => {
     setTempDraft(null);
     setTempError("");
@@ -214,28 +221,58 @@ export default function Home() {
     setStatusMessage("העדכון בוטל — המסלול הקיים נשאר ללא שינוי.");
   };
 
-  const logout = () => {
-    sessionStorage.clear();
-    navigate("/login");
+  const logout = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/logout", { method: "POST" });
+      clearSession();
+      navigate("/login", { replace: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const startTrip = async () => {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await beginTrip();
+      navigate("/plan");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!user) return <p role="status">{error || "טוען..."}</p>;
 
   return (
     <div style={styles.page}>
       <header style={styles.header}>
         <h2>TourGuiding</h2>
         <nav>
-          <Link to="/plan">תכנון מסלול AI</Link>
           <Link to="/profile">הפרופיל שלי</Link>
           {" | "}
-          <button onClick={logout} style={styles.logout}>
+          <button onClick={logout} disabled={busy} style={styles.logout}>
             התנתקות
           </button>
         </nav>
       </header>
 
       <main style={styles.content}>
-        <h1>שלום {user.fullName || user.email || "אורח"}!</h1>
-        <p>ברוכים הבאים ל-TourGuiding</p>
+        <section style={styles.hero}>
+          <h1>משתמש יקר שלום, לאן נוסעים היום?</h1>
+          <p>שלום {user.fullName || user.email || "אורח"}</p>
+          <p>מתכנן הטיולים החכם שלכם מבוסס AI</p>
+        </section>
+
+        {error && <p role="alert">{error}</p>}
+        {message && <p role="status">{message}</p>}
 
         <section style={styles.prefsBanner}>
           <strong>העדפות קבועות בפרופיל (ברירת מחדל לטיול חדש):</strong>{" "}
@@ -258,16 +295,30 @@ export default function Home() {
         <div style={styles.grid}>
           <div style={styles.tile}>
             <h3>תכנון טיול חדש</h3>
-            <p>נוצר תמיד לפי ההעדפות הקבועות בפרופיל</p>
-            <button style={styles.button} onClick={openNewTripWithProfileDefaults}>
-              לתכנון טיול חדש
+            <p>צרו מסלול טיול מותאם אישית</p>
+            <button style={styles.button} disabled={busy} onClick={startTrip}>
+              לתכנון טיול
             </button>
+            <div style={{ marginTop: "10px" }}>
+              <button
+                type="button"
+                style={styles.secondaryButton}
+                onClick={openNewTripWithProfileDefaults}
+              >
+                התאמה מהירה / זמנית כאן
+              </button>
+            </div>
           </div>
 
           <div style={styles.tile}>
             <h3>המסלולים שלי</h3>
             <p>צפו במסלולים ששמרתם</p>
-            <button style={styles.button}>המסלולים שלי</button>
+            <button
+              style={styles.button}
+              onClick={() => alert("התכונה 'המסלולים שלי' תהיה זמינה בקרוב")}
+            >
+              המסלולים שלי
+            </button>
           </div>
 
           <div style={styles.tile}>
@@ -497,6 +548,13 @@ const styles = {
     padding: "40px 24px 60px",
     textAlign: "center"
   },
+  hero: {
+    background: "linear-gradient(130deg,#a83b1c,#d3910e)",
+    color: "white",
+    padding: "32px",
+    borderRadius: 20,
+    textAlign: "right"
+  },
   prefsBanner: {
     background: "white",
     maxWidth: "860px",
@@ -620,7 +678,7 @@ const styles = {
     marginTop: "8px"
   },
   button: {
-    background: "#2563eb",
+    background: "#ad4f15",
     color: "white",
     border: "none",
     padding: "11px 18px",
@@ -638,7 +696,7 @@ const styles = {
   logout: {
     border: "none",
     background: "none",
-    color: "#2563eb",
+    color: "#ad4f15",
     cursor: "pointer"
   }
 };

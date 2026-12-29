@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
+import { api, clearSession, getUser } from "../auth";
 
 const API_BASE_URL = process.env.REACT_APP_API_URL || "http://localhost:8000";
 
@@ -37,32 +38,164 @@ export default function TripPlanner() {
   });
 
   const [isLoading, setIsLoading] = useState(false);
+  const [preferencesReady, setPreferencesReady] = useState(false);
   const [error, setError] = useState("");
   const [planResult, setPlanResult] = useState(null);
   const [selectedStopOrder, setSelectedStopOrder] = useState(null);
 
-  const getToken = () =>
-    sessionStorage.getItem("token") || localStorage.getItem("token") || "";
+  // Task 4: state למניעת race condition - מונע שמירה אוטומטית לפני סיום שחזור
+  const [isDraftRestored, setIsDraftRestored] = useState(false);
+
+  // Task 6: מניעת בקשות כפולות - נעילה מיידית
+  const activeRequestRef = useRef(null);
+
+  // Task 4: פונקציות עזר לניהול טיוטות
+  const getUserId = () => {
+    try {
+      const user = getUser();
+      return user?.userId || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const getDraftKey = (userId) => `tripPlannerDraft_user_${userId}`;
+
+  const saveDraft = () => {
+    try {
+      const userId = getUserId();
+      if (!userId) return; // לא שומרים אם אין משתמש מחובר
+
+      const draft = {
+        destination,
+        durationValue,
+        durationUnit,
+        startTime,
+        useProfilePrefs,
+        tempPrefs: useProfilePrefs ? null : tempPrefs,
+        timestamp: Date.now(),
+        userId, // validation - ודא שהטיוטה שייכת למשתמש הנכון
+      };
+
+      const key = getDraftKey(userId);
+      localStorage.setItem(key, JSON.stringify(draft));
+    } catch (error) {
+      // סילנט פול - אם localStorage נכשל, הטופס ממשיך לעבוד
+      console.warn("Failed to save draft:", error);
+    }
+  };
+
+  const loadDraft = () => {
+    try {
+      const userId = getUserId();
+      if (!userId) return null; // אין משתמש → אין טיוטה
+
+      const key = getDraftKey(userId);
+      const stored = localStorage.getItem(key);
+      if (!stored) return null;
+
+      const draft = JSON.parse(stored);
+
+      // Validation 1 - בדיקה שהטיוטה שייכת למשתמש הנוכחי
+      if (draft.userId !== userId) {
+        console.warn("Draft belongs to different user, ignoring");
+        localStorage.removeItem(key);
+        return null;
+      }
+
+      // Validation 2 - בדיקת גיל הטיוטה (7 ימים)
+      const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+      if (Date.now() - draft.timestamp > DRAFT_MAX_AGE_MS) {
+        console.log("Draft expired, removing");
+        localStorage.removeItem(key);
+        return null;
+      }
+
+      // Validation 3 - בדיקת שלמות הנתונים
+      if (typeof draft.destination !== 'string' ||
+          typeof draft.durationValue !== 'number' ||
+          !draft.durationUnit ||
+          !draft.startTime) {
+        console.warn("Draft data corrupted, ignoring");
+        localStorage.removeItem(key);
+        return null;
+      }
+
+      return draft;
+    } catch (error) {
+      // טיוטה פגומה (JSON לא תקין) → לא קורס את העמוד
+      console.warn("Failed to load draft:", error);
+      return null;
+    }
+  };
+
+  const clearDraft = () => {
+    try {
+      const userId = getUserId();
+      if (!userId) return;
+
+      const key = getDraftKey(userId);
+      localStorage.removeItem(key);
+    } catch (error) {
+      console.warn("Failed to clear draft:", error);
+    }
+  };
+
+  const getToken = () => getUser()?.token || "";
 
   useEffect(() => {
+    // Task 4: שחזור טיוטה מ-localStorage (לפני טעינת העדפות מהשרת)
+    const draft = loadDraft();
+    if (draft) {
+      setDestination(draft.destination || "");
+      setDurationValue(draft.durationValue || 1);
+      setDurationUnit(draft.durationUnit || "days");
+      setStartTime(draft.startTime || "09:00");
+      setUseProfilePrefs(draft.useProfilePrefs ?? true);
+
+      // שחזור tempPrefs רק אם המשתמש בחר "עריכה זמנית"
+      if (draft.tempPrefs && draft.useProfilePrefs === false) {
+        setTempPrefs(draft.tempPrefs);
+      }
+    }
+
+    // טעינת העדפות מהפרופיל - שימוש ב-api() helper מ-auth.js
     const fetchPreferences = async () => {
       const token = getToken();
-      if (!token) return;
+      if (!token) { clearSession(); window.location.replace("/login"); return; }
       try {
-        const res = await fetch(`${API_BASE_URL}/api/preferences`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          setProfilePrefs(data);
-          setTempPrefs(data);
+        const data = await api("/preferences");
+
+        // נרמול trip_type/tripType
+        const normalized = {...data, trip_type: data.tripType || data.trip_type || "עצמאי"};
+
+        // עדכון profilePrefs מהשרת (תמיד)
+        setProfilePrefs(normalized);
+
+        // עדכון tempPrefs רק אם אין טיוטה או אם המשתמש בחר "שימוש בפרופיל"
+        if (!draft || draft.useProfilePrefs) {
+          setTempPrefs(normalized);
         }
-      } catch {
-        // במקרה של כשל טעינה נשאר עם ברירת מחדל
+        // אחרת: tempPrefs נשאר מהטיוטה
+
+        setPreferencesReady(true);
+      } catch (err) {
+        setError(err.message || "שגיאה בטעינת העדפות");
+      } finally {
+        // Task 4: מסמן שהשחזור הסתיים - מאפשר שמירה אוטומטית
+        setIsDraftRestored(true);
       }
     };
     fetchPreferences();
   }, []);
+
+  // Task 4: שמירה אוטומטית בכל שינוי בשדות הטופס או ההעדפות
+  // רק אחרי שהשחזור הסתיים (מניעת race condition)
+  useEffect(() => {
+    if (isDraftRestored) {
+      saveDraft();
+    }
+  }, [destination, durationValue, durationUnit, startTime, useProfilePrefs, tempPrefs, isDraftRestored]);
 
   const toggleInterest = (interest) => {
     setTempPrefs((prev) => {
@@ -75,14 +208,22 @@ export default function TripPlanner() {
       };
     });
   };
-    const handlePlanTrip = async (e) => {
+  const handlePlanTrip = async (e) => {
     if (e) e.preventDefault();
+
+    // Task 6: בדיקת נעילה - אם כבר קיימת בקשה פעילה, אל תשלח נוספת
+    if (activeRequestRef.current) {
+      console.warn("Request already in progress, ignoring duplicate");
+      return;
+    }
+
+    if (!preferencesReady) {
+      setError("יש לטעון את העדפות המשתמש לפני תכנון הטיול.");
+      return;
+    }
+
     setError("");
-    setPlanResult(null);         // מוחק מיד את המסלול הקודם
-    setSelectedStopOrder(null);
-    setError("");
-    // ניקוי תוצאה קודמת כדי שלא תישאר על המסך בזמן שגיאה / חיפוש חדש
-    setPlanResult(null);
+    // Task 3: לא מוחקים את planResult כדי לשמר מסלול קיים במקרה של כישלון
 
     if (!destination.trim() || destination.trim().length < 2) {
       setError("נא להזין יעד לטיול (לפחות 2 תווים).");
@@ -99,7 +240,10 @@ export default function TripPlanner() {
       return;
     }
 
+    // Task 6: הפעלת נעילה
+    activeRequestRef.current = true;
     setIsLoading(true);
+
     try {
       const res = await fetch(`${API_BASE_URL}/api/trips/plan`, {
         method: "POST",
@@ -112,31 +256,80 @@ export default function TripPlanner() {
           duration_value: Number(durationValue),
           duration_unit: durationUnit,
           start_time: startTime,
-          use_profile_preferences: useProfilePrefs,
-          preferences: useProfilePrefs ? null : tempPrefs,
+          use_profile_preferences: false,
+          preferences: useProfilePrefs ? profilePrefs : tempPrefs,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
+
       if (res.status === 401) {
-        sessionStorage.removeItem("token");
-        localStorage.removeItem("token");
+        clearSession();
+        window.location.replace("/login");
         throw new Error("פג תוקף ההתחברות (השרת הופעל מחדש). נא להתחבר שוב.");
       }
+
+      // Task 6: טיפול בקודי שגיאה ספציפיים
+      if (res.status === 429) {
+        throw new Error("קיבלת יותר מדי בקשות. אנא המתיני 30 שניות ונסי שוב.");
+      }
+
+      if (res.status >= 500) {
+        throw new Error("השרת נתקל בבעיה זמנית. אנא נסי שוב בעוד מספר רגעים.");
+      }
+
       if (!res.ok) {
         throw new Error(data.detail || "אירעה שגיאה ביצירת המסלול. אנא נסי שוב.");
       }
 
+      // Task 3: עדכון planResult רק בהצלחה (AI או Fallback)
       setPlanResult(data);
       setSelectedStopOrder(data.stops?.[0]?.order || null);
+
+      // Task 4: מחיקת טיוטה רק אחרי קבלת מסלול תקין (AI או Fallback)
+      clearDraft();
+
     } catch (err) {
+      // Task 3: במקרה של כישלון, planResult נשאר ללא שינוי
+      // Task 4: במקרה של כישלון, הטיוטה נשארת שמורה (לא נוגעים ב-clearDraft)
+      // Task 5: הודעות שגיאה ברורות וידידותיות
       if (err.message === "Failed to fetch") {
-        setError("לא ניתן להתחבר לשרת כרגע. ודאי שהשרת פועל ונסי שוב.");
+        setError("לא ניתן להתחבר לשירות כרגע. אנא בדקי את החיבור לאינטרנט ונסי שוב.");
       } else {
-        setError(err.message || "כשל בתקשורת עם השרת.");
+        setError(err.message || "אירעה שגיאה בעת יצירת המסלול. אנא נסי שוב או בחרי יעד אחר.");
       }
+      throw err; // Task 6: זריקת השגיאה כדי שהרובע החיצוני יוכל לטפל
     } finally {
       setIsLoading(false);
+      // Task 6: שחרור נעילה בכל מקרה
+      activeRequestRef.current = null;
+    }
+  };
+
+  // Task 6: פונקציה לניסיון חוזר אוטומטי על שגיאות תקשורת זמניות
+  const handlePlanTripWithRetry = async (e, retryCount = 0) => {
+    const MAX_RETRIES = 1; // ניסיון חוזר אחד נוסף בלבד (סה"כ 2 ניסיונות)
+
+    try {
+      await handlePlanTrip(e);
+    } catch (err) {
+      // Retry רק על network errors זמניות, לא על validation/auth/client errors
+      const isNetworkError = err.message === "לא ניתן להתחבר לשירות כרגע. אנא בדקי את החיבור לאינטרנט ונסי שוב.";
+      const isServerError = err.message.includes("השרת נתקל בבעיה זמנית");
+      const shouldRetry = (isNetworkError || isServerError) && retryCount < MAX_RETRIES;
+
+      if (shouldRetry) {
+        // הודעת ביניים למשתמש
+        setError(`מנסה שוב... (ניסיון ${retryCount + 2} מתוך 2)`);
+
+        // המתנה קצרה לפני ניסיון חוזר (1.5 שניות)
+        await new Promise(resolve => setTimeout(resolve, 1500));
+
+        // ניסיון חוזר
+        return handlePlanTripWithRetry(null, retryCount + 1);
+      }
+
+      // אם לא צריך retry או אם המקסימום הושג - השגיאה כבר מוצגת ב-handlePlanTrip
     }
   };
 
@@ -154,7 +347,7 @@ export default function TripPlanner() {
           </Link>
         </div>
 
-        <form style={styles.card} onSubmit={handlePlanTrip}>
+        <form style={styles.card} onSubmit={handlePlanTripWithRetry}>
           <div style={styles.row}>
             <div style={styles.col}>
               <label>יעד הטיול *</label>
@@ -176,7 +369,7 @@ export default function TripPlanner() {
                 max="30"
                 style={styles.input}
                 value={durationValue}
-                onChange={(e) => setDurationValue(e.target.value)}
+                onChange={(e) => setDurationValue(Number(e.target.value) || 1)}
                 disabled={isLoading}
               />
             </div>
@@ -318,7 +511,7 @@ export default function TripPlanner() {
               <button
                 type="button"
                 style={styles.retryBtn}
-                onClick={handlePlanTrip}
+                onClick={() => handlePlanTripWithRetry(null)}
                 disabled={isLoading}
               >
                 ניסיון חוזר
@@ -326,13 +519,31 @@ export default function TripPlanner() {
             </div>
           )}
 
-          <button style={styles.button} disabled={isLoading}>
+          <button style={styles.button} disabled={isLoading || !preferencesReady}>
             {isLoading ? "בונה עבורך מסלול חכם..." : "צור מסלול טיול"}
           </button>
         </form>
 
         {planResult && (
           <div style={styles.resultsGrid}>
+            {/* Task 5: הודעת Fallback משופרת - ברורה ומנחה */}
+            {planResult.is_fallback && (
+              <div style={styles.fallbackWarningBox}>
+                <strong>⚠️ שירות ה-AI אינו זמין כרגע</strong>
+                <p style={{margin: "4px 0 0 0", fontSize: "13px"}}>
+                  המסלול נוצר מתוך מאגר מידע מקומי מאומת.
+                  ניתן לנסות שוב מאוחר יותר לקבלת המלצות מותאמות אישית באמצעות AI.
+                </p>
+              </div>
+            )}
+
+            {/* שמירה על info box מ-Task 1 */}
+            {planResult.generation_time_seconds && (
+              <div style={styles.aiInfoBox}>
+                ⚡ המסלול נוצר תוך {planResult.generation_time_seconds} שניות
+              </div>
+            )}
+
             <div style={styles.card}>
               <h2>
                 לוח זמנים – {planResult.destination} ({planResult.transport})
@@ -549,5 +760,29 @@ const styles = {
     height: "420px",
     border: "1px solid #e5e7eb",
     borderRadius: "10px",
+  },
+  aiInfoBox: {
+    gridColumn: "1 / -1",
+    background: "#f0fdf4",
+    border: "1px solid #bbf7d0",
+    color: "#15803d",
+    padding: "12px 16px",
+    borderRadius: "8px",
+    textAlign: "center",
+    fontSize: "14px",
+    fontWeight: "500",
+    marginBottom: "8px",
+  },
+  fallbackWarningBox: {
+    gridColumn: "1 / -1",
+    background: "#fff3cd",
+    border: "1px solid #ffc107",
+    color: "#856404",
+    padding: "12px 16px",
+    borderRadius: "8px",
+    textAlign: "center",
+    fontSize: "14px",
+    fontWeight: "500",
+    marginBottom: "8px",
   },
 };

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { api, saveSession } from "../auth";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -8,15 +9,27 @@ export default function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(false);
 
-  const handleRegister = (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
+    setError("");
 
     const cleanName = fullName.trim();
-    const cleanEmail = email.trim();
+    const cleanEmail = email.trim().toLowerCase();
 
-    if (!cleanName || !cleanEmail || !password) {
+    if (!cleanName) {
+      setError("יש להזין שם מלא");
+      return;
+    }
+
+    const nameWords = cleanName.split(/\s+/);
+    if (nameWords.length < 2) {
+      setError("השם המלא חייב להכיל לפחות שתי מילים (שם פרטי ושם משפחה)");
+      return;
+    }
+
+    if (!cleanEmail || !password) {
       setError("יש למלא את כל השדות");
       return;
     }
@@ -31,18 +44,30 @@ export default function Register() {
       return;
     }
 
-    setSubmitting(true);
-    setError("");
-
-    sessionStorage.setItem(
-      "user",
-      JSON.stringify({
-        fullName: cleanName,
-        email: cleanEmail
-      })
-    );
-
-    navigate("/preferences");
+    setLoading(true);
+    try {
+      await api("/register", {
+        method: "POST",
+        authenticated: false,
+        body: JSON.stringify({
+          full_name: cleanName,
+          email: cleanEmail,
+          password
+        })
+      });
+      saveSession(
+        await api("/login", {
+          method: "POST",
+          authenticated: false,
+          body: JSON.stringify({ email: cleanEmail, password })
+        })
+      );
+      navigate("/preferences");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -53,9 +78,9 @@ export default function Register() {
 
         <input
           style={styles.input}
-          placeholder="שם מלא"
+          placeholder="שם מלא (שם פרטי ושם משפחה)"
           value={fullName}
-          disabled={submitting}
+          disabled={loading}
           onChange={(e) => {
             setError("");
             setFullName(e.target.value);
@@ -67,7 +92,7 @@ export default function Register() {
           type="email"
           placeholder="כתובת אימייל"
           value={email}
-          disabled={submitting}
+          disabled={loading}
           onChange={(e) => {
             setError("");
             setEmail(e.target.value);
@@ -79,7 +104,7 @@ export default function Register() {
           type="password"
           placeholder="סיסמה (לפחות 8 תווים)"
           value={password}
-          disabled={submitting}
+          disabled={loading}
           onChange={(e) => {
             setError("");
             setPassword(e.target.value);
@@ -88,8 +113,8 @@ export default function Register() {
 
         {error && <p style={{ color: "red" }}>{error}</p>}
 
-        <button style={styles.button} disabled={submitting}>
-          {submitting ? "מעביר..." : "הרשמה"}
+        <button style={styles.button} disabled={loading}>
+          {loading ? "נרשם..." : "הרשמה"}
         </button>
 
         <p>
