@@ -8,6 +8,8 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal, Optional, get_args
 from threading import Lock
+from trips_catalog import router as trips_catalog_router
+
 
 import bcrypt
 import jwt
@@ -1305,3 +1307,6 @@ app.include_router(preferences_router)
 
 from reviews import router as reviews_router
 app.include_router(reviews_router)
+app.include_router(trips_catalog_router)
+from trips_catalog import router as trips_catalog_router
+
