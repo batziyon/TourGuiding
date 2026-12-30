@@ -28,3 +28,10 @@ No production data was written. No live DB migration or main merge was performed
 - Added separate tests for no local destination (404) and an unexpected fallback-provider failure (502); neither creates a saved trip. Tests use an in-memory trips table.
 - Backend suite: 22/22 passed with the repository's server requirements. JavaScript: 4/4 passed. Isolated FastAPI integration script: passed again.
 - Only test code and documentation changed in this follow-up. The original staging, production database and real browser verification gates remain.
+
+## Supabase schema audit and migration rehearsal (30.12.2026)
+- The connected TourGuiding project is healthy. No development database branch is present.
+- The live trips table lacked all eight editor columns. Read-only integrity checks found 15 trips, 6 reviews, zero orphan reviews, and all stops represented as JSON arrays. The current database has a review trip_id association but no enforced foreign key from trip_reviews.trip_id to trips.id; no existing relationship or review data was changed.
+- Hardened migration 006 to revoke all direct client table/sequence grants (including TRUNCATE), retain server-only service_role access, and notify PostgREST to reload the schema.
+- Rehearsed the migration on isolated PostgreSQL (PGlite), using synthetic data shaped like the observed database: verified existing IDs/reviews and defaults, service_role read/insert/update, owner/revision predicates, anon/authenticated access denied, and idempotency.
+- The shared database update did not run: explicit approval to alter the only shared database is required. A read-only recheck confirmed that no editor columns were added and row counts remain unchanged. Live SQL integration and browser verification remain pending.
