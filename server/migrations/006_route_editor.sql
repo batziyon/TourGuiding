@@ -1,5 +1,5 @@
 -- US35/41. Apply after 005_trips.sql in staging, then with team approval.
--- Keep the existing trip primary key and review foreign keys; no rows are deleted.
+-- Keep existing trip IDs and all review rows; no rows are deleted.
 begin;
 alter table public.trips
   add column if not exists is_saved boolean not null default false,
@@ -18,8 +18,9 @@ create index if not exists trips_public_idx on public.trips(is_public, destinati
 -- The server must use a server-only service_role credential (never React).
 -- Ordinary API access remains through the owner-checked FastAPI endpoints.
 alter table public.trips enable row level security;
-revoke select, insert, update, delete on table public.trips from anon, authenticated;
-revoke usage, select on sequence public.trips_id_seq from anon, authenticated;
+revoke all privileges on table public.trips from anon, authenticated, public;
+revoke all privileges on sequence public.trips_id_seq from anon, authenticated, public;
 grant select, insert, update, delete on table public.trips to service_role;
 grant usage, select on sequence public.trips_id_seq to service_role;
+notify pgrst, 'reload schema';
 commit;
