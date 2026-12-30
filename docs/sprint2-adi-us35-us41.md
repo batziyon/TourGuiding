@@ -35,3 +35,11 @@ No production data was written. No live DB migration or main merge was performed
 - Hardened migration 006 to revoke all direct client table/sequence grants (including TRUNCATE), retain server-only service_role access, and notify PostgREST to reload the schema.
 - Rehearsed the migration on isolated PostgreSQL (PGlite), using synthetic data shaped like the observed database: verified existing IDs/reviews and defaults, service_role read/insert/update, owner/revision predicates, anon/authenticated access denied, and idempotency.
 - The shared database update did not run: explicit approval to alter the only shared database is required. A read-only recheck confirmed that no editor columns were added and row counts remain unchanged. Live SQL integration and browser verification remain pending.
+
+## Shared Supabase migration applied and verified (30.12.2026)
+- After explicit user approval, migration `route_editor_us35_us41` ran successfully on TourGuiding (migration version `20261230092244`).
+- Verified all eight new non-null columns/defaults and both indexes. RLS remains enabled; anon/authenticated have no direct table or sequence access and service_role retains backend access. Existing 15 trips are private/unsaved with revision 0.
+- Actual PostgreSQL rollback-only integration test as service_role passed: inserted a temporary private trip and associated review, replaced a stop and saved the same ID, retrieved the saved data, checked owner and stale-revision filters, verified the review association, and rolled back every temporary write. The post-test database still has 15 trips, 6 reviews and zero orphan reviews.
+- Supabase performance advisor no longer reports the missing trips user_id index; newly created indexes may be listed as unused until the application runs.
+- Existing advisories on review trigger search_path and rls_auto_enable were not changed; the missing review trip_id foreign key is a separate follow-up. RLS without policies is intentional for the server-only trips access model.
+- The migration is live; code remains on draft PR #7. Real browser / deployed application verification is still pending. Each running backend must use the server-only service_role credential (do not share or embed it in the client). No main merge performed.
