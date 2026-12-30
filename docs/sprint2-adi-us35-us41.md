@@ -18,6 +18,13 @@
 - python -m unittest discover -s server/tests -v: 18/20 passed, including all 6 new tests. Two legacy fallback tests already fail on the unchanged main baseline (12/14 passed): they expect error codes 502/503, but current main returns a successful local fallback (200).
 - python e2e/test_route_editor_http.py: passed with the actual FastAPI app, isolated Supabase/Gemini fixtures, login, plan, review, replacement, save, simulated DB failure, re-login, and account isolation.
 - Browser E2E not executed successfully: the local Chromium executable is missing. Live external Gemini/Supabase and provider navigation were not tested.
-- Before merging: verify the migration and credentials on staging, manually check all UI actions/OSM map, confirm Sari's reviews, and review the known main regression expectations with the team.
+- Before merging: verify the migration and credentials on staging, manually check all UI actions/OSM map, confirm Sari's reviews, and review the updated fallback tests with the team.
 
 No production data was written. No live DB migration or main merge was performed.
+
+## Follow-up verification (30.12.2026)
+- Updated both legacy planner tests to check the current local fallback contract instead of expecting an unconditional AI error.
+- Verified exactly three failed AI attempts lead to a valid, persisted, explicitly marked fallback route; preference filtering and temporary preference isolation are tested.
+- Added separate tests for no local destination (404) and an unexpected fallback-provider failure (502); neither creates a saved trip. Tests use an in-memory trips table.
+- Backend suite: 22/22 passed with the repository's server requirements. JavaScript: 4/4 passed. Isolated FastAPI integration script: passed again.
+- Only test code and documentation changed in this follow-up. The original staging, production database and real browser verification gates remain.
