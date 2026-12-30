@@ -9,6 +9,7 @@ import Profile from "./pages/Profile";
 import PersonalDetails from "./pages/PersonalDetails";
 import TripPlanner from "./pages/TripPlanner";
 import { hasSession } from "./auth";
+import TripsCatalog from "./pages/TripsCatalog";
 
 function Protected({ children }) {
   return hasSession() ? children : <Navigate to="/login" replace />;
@@ -66,6 +67,8 @@ function App() {
           </Protected>
         }
       />
+      <Route path="/explore" element={<TripsCatalog />} />
+
     </Routes>
   );
 }
