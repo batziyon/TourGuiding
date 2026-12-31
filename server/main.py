@@ -8,6 +8,8 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal, Optional, get_args
 from threading import Lock
+from trips_catalog import router as trips_catalog_router
+
 
 import bcrypt
 import jwt
@@ -1325,3 +1327,6 @@ app.include_router(create_route_editor_router(
     lambda destination: _search_fallback_sources(destination)["stops"],
     lambda request: gemini_candidates(request, genai, types, GEMINI_API_KEY),
 ))
+
+# Catalog has a dynamic /trips/{trip_id} route; register after /trips/saved.
+app.include_router(trips_catalog_router)

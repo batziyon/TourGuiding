@@ -322,6 +322,7 @@ export default function Home() {
             <h3>העדפות אישיות</h3>
             <p>עדכנו את ההעדפות הקבועות בפרופיל</p>
             <Link to="/profile">לפרופיל שלי</Link>
+            <Link to="/explore">מאגר מסלולים ציבוריים</Link>
           </div>
         </div>
 
