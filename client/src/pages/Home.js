@@ -313,12 +313,9 @@ export default function Home() {
           <div style={styles.tile}>
             <h3>המסלולים שלי</h3>
             <p>צפו במסלולים ששמרתם</p>
-            <button
-              style={styles.button}
-              onClick={() => alert("התכונה 'המסלולים שלי' תהיה זמינה בקרוב")}
-            >
+            <Link to="/plan?saved=1" style={{...styles.button, display:"inline-block", textDecoration:"none"}}>
               המסלולים שלי
-            </button>
+            </Link>
           </div>
 
           <div style={styles.tile}>

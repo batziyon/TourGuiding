@@ -24,6 +24,7 @@ try:
     from google.genai import types
 except ImportError:
     genai = None
+    types = None
 
 # הגדרת logging
 logging.basicConfig(
@@ -528,6 +529,10 @@ class TripPlanResponse(BaseModel):
     stops: List[PlannedStop]
     generation_time_seconds: Optional[float] = None
     is_fallback: Optional[bool] = None
+    start_time: str = "09:00"
+    preferences: Optional[TripPreferencesInput] = None
+    revision: int = 0
+    is_saved: bool = False
 
 
 # ---------------------------------------------------------
@@ -908,13 +913,14 @@ def _save_planned_trip_to_db(
         "stops": [s.model_dump() for s in stops],
     }
 
-    for table_name in ("trips", "saved_trips"):
-        try:
-            res = supabase.table(table_name).insert(payload).execute()
-            if res.data and isinstance(res.data[0], dict) and res.data[0].get("id") is not None:
-                return int(res.data[0]["id"])
-        except Exception as e:
-            logging.warning(f"Could not save planned trip to '{table_name}': {e}")
+    # US68 reviews reference public.trips. Returning a saved_trips id could
+    # mistakenly associate reviews/edits with another trip.
+    try:
+        res = supabase.table("trips").insert(payload).execute()
+        if res.data and isinstance(res.data[0], dict) and res.data[0].get("id") is not None:
+            return int(res.data[0]["id"])
+    except Exception as e:
+        logging.warning("Could not save planned trip to trips: %s", type(e).__name__)
 
     return None
 
@@ -1235,6 +1241,8 @@ def plan_trip_with_ai(
             stops=stops,
             generation_time_seconds=generation_time,
             is_fallback=False,
+            start_time=payload.start_time or "09:00",
+            preferences=prefs,
         )
 
     except (ImportError, ValueError, RuntimeError) as expected_ai_error:
@@ -1277,6 +1285,8 @@ def plan_trip_with_ai(
             stops=fallback_stops,
             generation_time_seconds=generation_time,
             is_fallback=True,
+            start_time=payload.start_time or "09:00",
+            preferences=prefs,
         )
 
     except HTTPException:
@@ -1307,6 +1317,16 @@ app.include_router(preferences_router)
 
 from reviews import router as reviews_router
 app.include_router(reviews_router)
-app.include_router(trips_catalog_router)
-from trips_catalog import router as trips_catalog_router
 
+# US35/41: append a separate router without altering reviews or preferences.
+from route_editor import create_route_editor_router, gemini_candidates
+
+app.include_router(create_route_editor_router(
+    authenticated,
+    lambda: supabase,
+    lambda destination: _search_fallback_sources(destination)["stops"],
+    lambda request: gemini_candidates(request, genai, types, GEMINI_API_KEY),
+))
+
+# Catalog has a dynamic /trips/{trip_id} route; register after /trips/saved.
+app.include_router(trips_catalog_router)

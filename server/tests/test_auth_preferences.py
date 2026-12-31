@@ -43,6 +43,14 @@ class FakeTable:
         self.one = True
         return self
 
+    def insert(self, values):
+        # Planned trips are persisted in the in-memory fixture, never in Supabase.
+        row = {"id": max((r.get("id", 0) for r in self.rows), default=0) + 1,
+               **deepcopy(values)}
+        self.rows.append(row)
+        self.filters = {"id": row["id"]}
+        return self
+
     def update(self, values):
         self.values = values
         return self
@@ -70,7 +78,9 @@ class AuthPreferencesTests(unittest.TestCase):
             {"id": 2, "email": "two@example.com", "full_name": "Two", "password_hash": password, "preferences": {}},
         ]
         self.preferences_rows = []
-        tables = {"users": self.rows, "user_preferences": self.preferences_rows}
+        self.trip_rows = []
+        tables = {"users": self.rows, "user_preferences": self.preferences_rows,
+                  "trips": self.trip_rows}
         main.supabase = SimpleNamespace(table=lambda name: FakeTable(tables[name]))
         main.sessions.clear()
         self.client = TestClient(main.app)
@@ -160,7 +170,30 @@ class AuthPreferencesTests(unittest.TestCase):
         self.assertEqual(len(response.json()["stops"]), 3)
         self.assertEqual(generator.call_count, 2)
 
-    def test_planner_retries_are_bounded_and_return_error(self):
+    def assert_valid_fallback(self, response, expected_destination="Jerusalem"):
+        self.assertEqual(response.status_code, 200, response.text)
+        plan = response.json()
+        self.assertIs(plan["is_fallback"], True)
+        self.assertEqual(plan["destination"], expected_destination)
+        self.assertIn("מאגר מידע מקומי", plan["availability_warning"])
+        self.assertGreater(len(plan["stops"]), 0)
+        stops = plan["stops"]
+        self.assertEqual(len({s["name"] for s in stops}), len(stops))
+        self.assertEqual([s["order"] for s in stops], list(range(1, len(stops) + 1)))
+        self.assertEqual(stops[0]["estimated_arrival"], "09:00")
+        for stop in stops:
+            self.assertTrue(stop["name"])
+            self.assertTrue(-90 <= stop["lat"] <= 90)
+            self.assertTrue(-180 <= stop["lng"] <= 180)
+            self.assertGreater(stop["duration_minutes"], 0)
+        self.assertIsNotNone(plan["trip_id"])
+        stored = next(r for r in self.trip_rows if r["id"] == plan["trip_id"])
+        self.assertEqual(stored["user_id"], 1)
+        self.assertIs(stored["is_fallback"], True)
+        self.assertEqual(stored["stops"], stops)
+        return plan
+
+    def test_planner_retries_are_bounded_then_uses_local_fallback(self):
         auth = self.login()
         generator = Mock(side_effect=RuntimeError("fixture temporary service error"))
         fake_genai = SimpleNamespace(Client=lambda **kwargs: SimpleNamespace(
@@ -170,8 +203,33 @@ class AuthPreferencesTests(unittest.TestCase):
                 patch.object(main, "GEMINI_API_KEY", "fixture"), patch.object(main.time, "sleep"):
             response = self.client.post("/api/trips/plan", headers=auth,
                                        json={"destination": "Jerusalem", "duration_value": 1})
-        self.assertEqual(response.status_code, 502)
         self.assertEqual(generator.call_count, 3)
+        plan = self.assert_valid_fallback(response)
+        local_names = {s["name"] for s in main.FALLBACK_DESTINATIONS["ירושלים"]["stops"]}
+        self.assertTrue({s["name"] for s in plan["stops"]}.issubset(local_names))
+        self.assertTrue(all(s["day"] == 1 for s in plan["stops"]))
+        self.assertEqual(len(self.trip_rows), 1)
+
+    def test_planner_without_ai_or_local_data_returns_not_found(self):
+        auth = self.login()
+        # Empty the local catalog so this is independent of destinations added later.
+        with patch.object(main, "GEMINI_API_KEY", None), \
+                patch.object(main, "FALLBACK_DESTINATIONS", {}):
+            response = self.client.post("/api/trips/plan", headers=auth,
+                                       json={"destination": "Jerusalem", "duration_value": 1})
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertIn("אין מידע מקומי זמין", response.json()["detail"])
+        self.assertEqual(self.trip_rows, [])
+
+    def test_planner_without_ai_and_failed_local_provider_returns_error(self):
+        auth = self.login()
+        with patch.object(main, "GEMINI_API_KEY", None), \
+                patch.object(main, "_generate_fallback_trip", side_effect=RuntimeError("fixture catalog failure")):
+            response = self.client.post("/api/trips/plan", headers=auth,
+                                       json={"destination": "Jerusalem", "duration_value": 1})
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertIn("לא ניתן ליצור מסלול חלופי", response.json()["detail"])
+        self.assertEqual(self.trip_rows, [])
 
     def test_integrated_personal_details_preserve_identity_and_preferences(self):
         auth = self.login()
@@ -260,11 +318,23 @@ class AuthPreferencesTests(unittest.TestCase):
         payload = {"destination": "Jerusalem", "duration_value": 1}
         self.assertEqual(self.client.post(path, json=payload).status_code, 401)
         auth = self.login()
-        self.client.put("/api/preferences", headers=auth, json={"tripType": "משפחתי", "difficulty": "קל"})
+        initial = self.client.put("/api/preferences", headers=auth, json={
+            "tripType": "משפחתי", "difficulty": "קל", "transport": "תחבורה ציבורית",
+            "interests": ["אוכל"]})
+        self.assertEqual(initial.status_code, 200, initial.text)
+        saved_preferences = initial.json()
         with patch.object(main, "GEMINI_API_KEY", None):
-            self.assertEqual(self.client.post(path, headers=auth, json=payload).status_code, 503)
-            self.assertEqual(self.client.post(path, headers=auth, json={**payload, "use_profile_preferences": False, "preferences": {"trip_type": "זוגי"}}).status_code, 503)
-        self.assertEqual(self.client.get("/api/preferences", headers=auth).json()["tripType"], "משפחתי")
+            profile = self.assert_valid_fallback(self.client.post(path, headers=auth, json=payload))
+            self.assertEqual(profile["transport"], "תחבורה ציבורית")
+            self.assertEqual({s["name"] for s in profile["stops"]}, {"שוק מחנה יהודה"})
+            temporary = self.assert_valid_fallback(self.client.post(path, headers=auth, json={
+                **payload, "use_profile_preferences": False,
+                "preferences": {"trip_type": "זוגי", "transport": "הליכה", "interests": ["תרבות"]}}))
+            self.assertEqual(temporary["transport"], "הליכה")
+            self.assertEqual({s["name"] for s in temporary["stops"]}, {"הכותל המערבי", "מוזיאון ישראל"})
+        self.assertNotEqual(profile["trip_id"], temporary["trip_id"])
+        self.assertEqual(len(self.trip_rows), 2)
+        self.assertEqual(self.client.get("/api/preferences", headers=auth).json(), saved_preferences)
         self.client.post("/api/logout", headers=auth)
         self.assertEqual(self.client.post(path, headers=auth, json=payload).status_code, 401)
 
